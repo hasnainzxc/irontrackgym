@@ -4,12 +4,12 @@ const app = express();
 app.use(express.json());
 
 // Clean up the repo name
-let GITHUB_REPO = process.env.GITHUB_REPO || "";
+let GITHUB_REPO = (process.env.GITHUB_REPO || "").trim();
 if (GITHUB_REPO.includes("github.com/")) {
   GITHUB_REPO = GITHUB_REPO.split("github.com/")[1].replace(/\/$/, "");
 }
 
-const GITHUB_TOKEN = process.env.GITHUB_TOKEN;
+const GITHUB_TOKEN = (process.env.GITHUB_TOKEN || "").trim();
 const BRANCH = "main";
 
 async function githubRequest(endpoint: string, method = "GET", body?: any) {
@@ -18,7 +18,7 @@ async function githubRequest(endpoint: string, method = "GET", body?: any) {
   }
 
   const separator = endpoint.includes('?') ? '&' : '?';
-  const url = `https://api.github.com/repos/${GITHUB_REPO}/contents/${endpoint}${method === "GET" ? separator + "t=" + Date.now() : ""}`;
+  const url = `https://api.github.com/repos/${GITHUB_REPO}/contents/${endpoint}${method === "GET" ? separator + "cache_bust=" + Date.now() : ""}`;
   
   const response = await fetch(url, {
     method,
@@ -26,7 +26,7 @@ async function githubRequest(endpoint: string, method = "GET", body?: any) {
       Authorization: `Bearer ${GITHUB_TOKEN}`,
       Accept: "application/vnd.github.v3+json",
       "Content-Type": "application/json",
-      "User-Agent": "Vercel-Serverless-Function"
+      "User-Agent": "Vercel-Gym-Manager"
     },
     body: body ? JSON.stringify(body) : undefined,
   });
@@ -67,29 +67,10 @@ const stringifyMD = (data: any) => {
 };
 
 const getMonthFileName = (dateStr?: string) => {
-  const date = dateStr ? new Date(dateStr) : new Date();
+  const date = (dateStr && !isNaN(Date.parse(dateStr))) ? new Date(dateStr) : new Date();
   const months = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
   return `${months[date.getMonth()]}-${date.getFullYear()}.md`;
 };
-
-// --- Helper: Fetch All Users ---
-async function fetchAllUsers() {
-  const response = await githubRequest("data/users");
-  if (response.status === 404) return [];
-  if (!response.ok) throw new Error(`GitHub GET failed: ${response.status}`);
-  
-  const files = await response.json();
-  let allUsers: any[] = [];
-
-  for (const file of files) {
-    if (file.name.endsWith(".md") && file.type === "file") {
-      const fileRes = await fetch(file.download_url + "?t=" + Date.now());
-      const content = await fileRes.text();
-      allUsers = [...allUsers, ...parseMD(content)];
-    }
-  }
-  return allUsers;
-}
 
 // --- API Routes ---
 
@@ -103,131 +84,123 @@ app.post("/api/login", (req, res) => {
   return res.status(401).json({ error: "Invalid credentials" });
 });
 
+// GET /api/users: Fetches everything
 app.get("/api/users", async (req, res) => {
   try {
-    const users = await fetchAllUsers();
-    res.json(users);
+    const response = await githubRequest("data/users");
+    if (response.status === 404) return res.json([]);
+    if (!response.ok) throw new Error(`GitHub GET failed: ${response.status}`);
+    
+    const files = await response.json();
+    let allUsers: any[] = [];
+
+    for (const file of files) {
+      if (file.name.endsWith(".md") && file.type === "file") {
+        const fileRes = await fetch(file.download_url + "?t=" + Date.now());
+        const content = await fileRes.text();
+        allUsers = [...allUsers, ...parseMD(content)];
+      }
+    }
+    res.json(allUsers);
   } catch (error: any) {
+    console.error("GET Users Error:", error);
     res.status(500).json({ error: error.message });
   }
 });
 
-// Create/Update/Delete User Helper
-async function syncUsersToGithub(users: any[], message: string, retryCount = 0): Promise<void> {
-  // Re-group by month
-  const grouped: { [key: string]: any[] } = {};
-  users.forEach(u => {
-    const fileName = `data/users/${getMonthFileName(u.lastPaymentDate)}`;
-    if (!grouped[fileName]) grouped[fileName] = [];
-    grouped[fileName].push(u);
+// Surgical Update Helper
+async function updateFileSurgically(fileName: string, modifyFn: (users: any[]) => any[], retryCount = 0): Promise<any> {
+  const fullPath = `data/users/${fileName}`;
+  const checkRes = await githubRequest(fullPath);
+  
+  let sha: string | undefined;
+  let currentUsers: any[] = [];
+
+  if (checkRes.status === 200) {
+    const fileData = await checkRes.json();
+    sha = fileData.sha;
+    const content = Buffer.from(fileData.content, 'base64').toString('utf-8');
+    currentUsers = parseMD(content);
+  }
+
+  const updatedUsers = modifyFn(currentUsers);
+  const updatedContent = updatedUsers.map(u => stringifyMD(u)).join('\n');
+  const base64Content = Buffer.from(updatedContent).toString('base64');
+
+  const putRes = await githubRequest(fullPath, "PUT", {
+    message: `Surgical update to ${fileName}`,
+    content: base64Content,
+    sha,
+    branch: BRANCH
   });
 
-  for (const [fileName, monthUsers] of Object.entries(grouped)) {
-    const content = monthUsers.map(u => stringifyMD(u)).join('\n');
-    const base64Content = Buffer.from(content).toString('base64');
-
-    // Get current SHA
-    const checkRes = await githubRequest(fileName);
-    let sha: string | undefined;
-    if (checkRes.status === 200) {
-      const fileData = await checkRes.json();
-      sha = fileData.sha;
-    }
-
-    const putRes = await githubRequest(fileName, "PUT", {
-      message,
-      content: base64Content,
-      sha,
-      branch: BRANCH
-    });
-
-    if (putRes.status === 409 && retryCount < 3) {
-      await new Promise(r => setTimeout(r, 1000));
-      const latestUsers = await fetchAllUsers();
-      // Need to re-apply the change to latest data if we were updating
-      // For simplicity in this app, we'll just retry the whole sync
-      return syncUsersToGithub(users, message, retryCount + 1);
-    }
-    
-    if (!putRes.ok) {
-      const err = await putRes.json();
-      throw new Error(`Sync failed: ${err.message}`);
-    }
+  if (putRes.status === 409 && retryCount < 3) {
+    await new Promise(r => setTimeout(r, 1000));
+    return updateFileSurgically(fileName, modifyFn, retryCount + 1);
   }
+
+  if (!putRes.ok) {
+    const err = await putRes.json();
+    throw new Error(`GitHub PUT failed: ${err.message}`);
+  }
+
+  return updatedUsers;
 }
 
 app.post("/api/users", async (req, res) => {
   try {
-    const users = await fetchAllUsers();
     const newUser = {
       id: Date.now().toString(),
       ...req.body,
       createdAt: new Date().toISOString(),
     };
-    users.push(newUser);
-    await syncUsersToGithub(users, `Add user: ${newUser.name}`);
+    const fileName = getMonthFileName(newUser.lastPaymentDate);
+    await updateFileSurgically(fileName, (users) => [...users, newUser]);
     res.status(201).json(newUser);
   } catch (error: any) {
+    console.error("POST User Error:", error);
     res.status(500).json({ error: error.message });
   }
 });
 
 app.put("/api/users/:id", async (req, res) => {
   try {
-    const users = await fetchAllUsers();
-    const index = users.findIndex(u => u.id === req.params.id);
-    if (index !== -1) {
-      users[index] = { ...users[index], ...req.body, updatedAt: new Date().toISOString() };
-      await syncUsersToGithub(users, `Update user: ${users[index].name}`);
-      res.json(users[index]);
-    } else {
-      res.status(404).json({ error: "User not found" });
-    }
+    const updatedData = req.body;
+    const fileName = getMonthFileName(updatedData.lastPaymentDate);
+    const result = await updateFileSurgically(fileName, (users) => {
+      const index = users.findIndex(u => u.id === req.params.id);
+      if (index === -1) throw new Error("User not found in this month's file");
+      users[index] = { ...users[index], ...updatedData, updatedAt: new Date().toISOString() };
+      return users;
+    });
+    res.json(result.find((u: any) => u.id === req.params.id));
   } catch (error: any) {
+    console.error("PUT User Error:", error);
     res.status(500).json({ error: error.message });
   }
 });
 
 app.delete("/api/users/:id", async (req, res) => {
   try {
-    let users = await fetchAllUsers();
-    const userToDelete = users.find(u => u.id === req.params.id);
-    if (userToDelete) {
-      // Logic for deletion in GitHub: We have to overwrite the file without that user
-      // If a file becomes empty, GitHub doesn't like empty files via content API easily, 
-      // but we'll just filter it out from the list.
-      users = users.filter(u => u.id !== req.params.id);
-      
-      // If the file for that user's month is now empty, we'd ideally delete the file.
-      // But for now, we'll just sync the remaining users.
-      await syncUsersToGithub(users, `Delete user: ${userToDelete.name}`);
-      res.status(204).send();
-    } else {
-      res.status(404).json({ error: "User not found" });
-    }
-  } catch (error: any) {
-    res.status(500).json({ error: error.message });
-  }
-});
+    // Note: To delete, we unfortunately have to find which file they are in first
+    // Or just try the current month and then all files if not found.
+    const users = await (await fetch(`${req.protocol}://${req.get('host')}/api/users`)).json();
+    const user = users.find((u: any) => u.id === req.params.id);
+    if (!user) return res.status(404).json({ error: "User not found" });
 
-app.get("/api/search", async (req, res) => {
-  try {
-    const { name, phone } = req.query;
-    const users = await fetchAllUsers();
-    const user = users.find((u: any) => 
-      u.name?.toLowerCase() === (name as string)?.toLowerCase() && 
-      u.phone === phone
-    );
-    if (user) return res.json(user);
-    res.status(404).json({ error: "User not found" });
+    const fileName = getMonthFileName(user.lastPaymentDate);
+    await updateFileSurgically(fileName, (fileUsers) => fileUsers.filter(u => u.id !== req.params.id));
+    res.status(204).send();
   } catch (error: any) {
+    console.error("DELETE User Error:", error);
     res.status(500).json({ error: error.message });
   }
 });
 
 app.get("/api/stats", async (req, res) => {
   try {
-    const users = await fetchAllUsers();
+    const response = await fetch(`${req.protocol}://${req.get('host')}/api/users`);
+    const users = await response.json();
     const now = new Date();
     let monthlyRevenue = 0, yearlyRevenue = 0, outstanding = 0;
 
