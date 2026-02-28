@@ -3,7 +3,7 @@ import express from "express";
 const app = express();
 app.use(express.json());
 
-// Clean up the repo name in case the user pasted the full URL
+// Clean up the repo name
 let GITHUB_REPO = process.env.GITHUB_REPO || "";
 if (GITHUB_REPO.includes("github.com/")) {
   GITHUB_REPO = GITHUB_REPO.split("github.com/")[1].replace(/\/$/, "");
@@ -14,10 +14,13 @@ const BRANCH = "main";
 
 async function githubRequest(endpoint: string, method = "GET", body?: any) {
   if (!GITHUB_REPO || !GITHUB_TOKEN) {
-    throw new Error("Missing GITHUB_REPO or GITHUB_TOKEN in environment variables.");
+    throw new Error("Missing GITHUB_REPO or GITHUB_TOKEN.");
   }
 
-  const url = `https://api.github.com/repos/${GITHUB_REPO}/contents/${endpoint}`;
+  // Add timestamp to GET requests to bypass any potential caching
+  const separator = endpoint.includes('?') ? '&' : '?';
+  const url = `https://api.github.com/repos/${GITHUB_REPO}/contents/${endpoint}${method === "GET" ? separator + "t=" + Date.now() : ""}`;
+  
   const response = await fetch(url, {
     method,
     headers: {
@@ -29,16 +32,6 @@ async function githubRequest(endpoint: string, method = "GET", body?: any) {
     body: body ? JSON.stringify(body) : undefined,
   });
 
-  if (!response.ok && response.status !== 404) {
-    let errorMsg = `GitHub API Error (${response.status})`;
-    try {
-      const errorData = await response.json();
-      errorMsg += `: ${errorData.message}`;
-    } catch (e) {
-      errorMsg += `: ${response.statusText}`;
-    }
-    throw new Error(errorMsg);
-  }
   return response;
 }
 
@@ -95,13 +88,14 @@ app.post("/api/login", (req, res) => {
 async function fetchAllUsers() {
   const response = await githubRequest("data/users");
   if (response.status === 404) return [];
+  if (!response.ok) throw new Error(`GitHub GET failed: ${response.status}`);
   
   const files = await response.json();
   let allUsers: any[] = [];
 
   for (const file of files) {
     if (file.name.endsWith(".md") && file.type === "file") {
-      const fileRes = await fetch(file.download_url);
+      const fileRes = await fetch(file.download_url + "?t=" + Date.now());
       const content = await fileRes.text();
       allUsers = [...allUsers, ...parseMD(content)];
     }
@@ -120,39 +114,61 @@ app.get("/api/users", async (req, res) => {
 });
 
 app.post("/api/users", async (req, res) => {
-  try {
-    const newUser = {
-      id: Date.now().toString(),
-      ...req.body,
-      createdAt: new Date().toISOString(),
-    };
+  const saveToGithub = async (retryCount = 0): Promise<any> => {
+    try {
+      const newUser = {
+        id: req.body.id || Date.now().toString(),
+        ...req.body,
+        createdAt: req.body.createdAt || new Date().toISOString(),
+      };
 
-    const fileName = `data/users/${getMonthFileName(newUser.lastPaymentDate)}`;
-    
-    // 1. Check if file exists
-    const checkRes = await githubRequest(fileName);
-    let sha: string | undefined;
-    let existingContent = "";
+      const fileName = `data/users/${getMonthFileName(newUser.lastPaymentDate)}`;
+      
+      // 1. Get latest file data and SHA
+      const checkRes = await githubRequest(fileName);
+      let sha: string | undefined;
+      let existingContent = "";
 
-    if (checkRes.status === 200) {
-      const fileData = await checkRes.json();
-      sha = fileData.sha;
-      existingContent = Buffer.from(fileData.content, 'base64').toString('utf-8');
+      if (checkRes.status === 200) {
+        const fileData = await checkRes.json();
+        sha = fileData.sha;
+        existingContent = Buffer.from(fileData.content, 'base64').toString('utf-8');
+      }
+
+      // 2. Prepare content
+      const updatedContent = (existingContent.trim() ? existingContent.trim() + "\n" : "") + stringifyMD(newUser);
+      const base64Content = Buffer.from(updatedContent).toString('base64');
+
+      // 3. PUT to GitHub
+      const putRes = await githubRequest(fileName, "PUT", {
+        message: `Add user: ${newUser.name}`,
+        content: base64Content,
+        sha,
+        branch: BRANCH
+      });
+
+      if (putRes.status === 409 && retryCount < 3) {
+        console.log(`Conflict detected, retrying... (${retryCount + 1})`);
+        // Wait a bit before retrying
+        await new Promise(resolve => setTimeout(resolve, 1000));
+        return saveToGithub(retryCount + 1);
+      }
+
+      if (!putRes.ok) {
+        const errorData = await putRes.json();
+        throw new Error(`GitHub PUT failed (${putRes.status}): ${errorData.message}`);
+      }
+
+      return newUser;
+    } catch (error: any) {
+      if (retryCount < 3) return saveToGithub(retryCount + 1);
+      throw error;
     }
+  };
 
-    // 2. Append new user
-    const updatedContent = (existingContent.trim() ? existingContent.trim() + "\n" : "") + stringifyMD(newUser);
-    const base64Content = Buffer.from(updatedContent).toString('base64');
-
-    // 3. Push to GitHub
-    await githubRequest(fileName, "PUT", {
-      message: `Add user: ${newUser.name}`,
-      content: base64Content,
-      sha,
-      branch: BRANCH
-    });
-
-    res.status(201).json(newUser);
+  try {
+    const result = await saveToGithub();
+    res.status(201).json(result);
   } catch (error: any) {
     console.error("POST /api/users error:", error);
     res.status(500).json({ error: error.message });
