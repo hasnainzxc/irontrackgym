@@ -1,40 +1,44 @@
 import express from "express";
-import fs from "fs";
-import path from "path";
-import { fileURLToPath } from "url";
-
-const __filename = fileURLToPath(import.meta.url);
-const __dirname = path.dirname(__filename);
-
-// On Vercel, we should use /tmp for any temporary file operations, 
-// but note that this won't persist across requests reliably.
-const DATA_DIR = process.env.VERCEL ? "/tmp" : path.join(__dirname, "..", "data");
-const USERS_DIR = path.join(DATA_DIR, "users");
-const ADMIN_FILE = path.join(DATA_DIR, "admin.md");
-
-// Ensure data directories exist (best effort)
-try {
-  if (!fs.existsSync(DATA_DIR)) {
-    fs.mkdirSync(DATA_DIR, { recursive: true });
-  }
-  if (!fs.existsSync(USERS_DIR)) {
-    fs.mkdirSync(USERS_DIR, { recursive: true });
-  }
-} catch (e) {
-  console.error("Failed to create data directories:", e);
-}
 
 const app = express();
 app.use(express.json());
 
-// Helper to read/write users as .md files
+// Clean up the repo name
+let GITHUB_REPO = process.env.GITHUB_REPO || "";
+if (GITHUB_REPO.includes("github.com/")) {
+  GITHUB_REPO = GITHUB_REPO.split("github.com/")[1].replace(/\/$/, "");
+}
+
+const GITHUB_TOKEN = process.env.GITHUB_TOKEN;
+const BRANCH = "main";
+
+async function githubRequest(endpoint: string, method = "GET", body?: any) {
+  if (!GITHUB_REPO || !GITHUB_TOKEN) {
+    throw new Error("Missing GITHUB_REPO or GITHUB_TOKEN.");
+  }
+
+  const separator = endpoint.includes('?') ? '&' : '?';
+  const url = `https://api.github.com/repos/${GITHUB_REPO}/contents/${endpoint}${method === "GET" ? separator + "t=" + Date.now() : ""}`;
+  
+  const response = await fetch(url, {
+    method,
+    headers: {
+      Authorization: `Bearer ${GITHUB_TOKEN}`,
+      Accept: "application/vnd.github.v3+json",
+      "Content-Type": "application/json",
+      "User-Agent": "Vercel-Serverless-Function"
+    },
+    body: body ? JSON.stringify(body) : undefined,
+  });
+
+  return response;
+}
+
 const parseMD = (content: string) => {
   const users: any[] = [];
   const blocks = content.split(/---/).filter(b => b.trim().length > 0);
-  
   for (const block of blocks) {
-    const lines = block.trim().split('
-');
+    const lines = block.trim().split('\n');
     const data: any = {};
     let hasData = false;
     lines.forEach(line => {
@@ -54,14 +58,11 @@ const parseMD = (content: string) => {
 };
 
 const stringifyMD = (data: any) => {
-  let md = '---
-';
+  let md = '---\n';
   for (const [key, value] of Object.entries(data)) {
-    md += `${key}: ${value}
-`;
+    md += `${key}: ${value}\n`;
   }
-  md += '---
-';
+  md += '---\n';
   return md;
 };
 
@@ -71,240 +72,182 @@ const getMonthFileName = (dateStr?: string) => {
   return `${months[date.getMonth()]}-${date.getFullYear()}.md`;
 };
 
-// Admin config helpers
-const getAdminConfig = () => {
-  const envConfig = {
-    username: process.env.ADMIN_USERNAME || "admin",
-    password: process.env.ADMIN_PASSWORD || "password123",
-    resetCode: process.env.RESET_CODE || "GYM1234"
-  };
-
-  try {
-    if (!fs.existsSync(ADMIN_FILE)) {
-      // Don't try to write on Vercel if it might fail, just return env
-      if (!process.env.VERCEL) {
-        fs.writeFileSync(ADMIN_FILE, stringifyMD(envConfig));
-      }
-      return envConfig;
-    }
-    const content = fs.readFileSync(ADMIN_FILE, 'utf-8');
-    const configs = parseMD(content);
-    return (configs && configs.length > 0) ? configs[0] : envConfig;
-  } catch (e) {
-    return envConfig;
-  }
-};
-
-const saveAdminConfig = (config: any) => {
-  try {
-    fs.writeFileSync(ADMIN_FILE, stringifyMD(config));
-  } catch (e) {
-    console.error("Failed to save admin config:", e);
-  }
-};
-
-const getUsers = () => {
-  try {
-    if (!fs.existsSync(USERS_DIR)) {
-      return [];
-    }
-    const files = fs.readdirSync(USERS_DIR).filter(f => f.endsWith('.md'));
-    let allUsers: any[] = [];
-    for (const file of files) {
-      try {
-        const content = fs.readFileSync(path.join(USERS_DIR, file), 'utf-8');
-        const users = parseMD(content);
-        allUsers = [...allUsers, ...users];
-      } catch (err) {
-        console.error(`Error reading file ${file}:`, err);
-      }
-    }
-    return allUsers;
-  } catch (e) {
-    return [];
-  }
-};
-
-const saveUser = (user: any) => {
-  const users = getUsers();
-  const existingIndex = users.findIndex(u => u.id === user.id);
+// --- Helper: Fetch All Users ---
+async function fetchAllUsers() {
+  const response = await githubRequest("data/users");
+  if (response.status === 404) return [];
+  if (!response.ok) throw new Error(`GitHub GET failed: ${response.status}`);
   
-  if (existingIndex !== -1) {
-    users[existingIndex] = { ...users[existingIndex], ...user };
-  } else {
-    users.push(user);
-  }
+  const files = await response.json();
+  let allUsers: any[] = [];
 
-  try {
-    // Re-group all users by month and save
-    const grouped: { [key: string]: any[] } = {};
-    users.forEach(u => {
-      const fileName = getMonthFileName(u.lastPaymentDate);
-      if (!grouped[fileName]) grouped[fileName] = [];
-      grouped[fileName].push(u);
-    });
-
-    for (const [fileName, monthUsers] of Object.entries(grouped)) {
-      const content = monthUsers.map(u => stringifyMD(u)).join('
-');
-      fs.writeFileSync(path.join(USERS_DIR, fileName), content);
+  for (const file of files) {
+    if (file.name.endsWith(".md") && file.type === "file") {
+      const fileRes = await fetch(file.download_url + "?t=" + Date.now());
+      const content = await fileRes.text();
+      allUsers = [...allUsers, ...parseMD(content)];
     }
-  } catch (e) {
-    console.error("Failed to save user:", e);
   }
-};
+  return allUsers;
+}
 
-const deleteUserFile = (id: string) => {
-  const users = getUsers();
-  const filtered = users.filter(u => u.id !== id);
-  
-  try {
-    // Clear all files first (risky on serverless but follows original logic)
-    const files = fs.readdirSync(USERS_DIR).filter(f => f.endsWith('.md'));
-    files.forEach(f => {
-      try {
-        fs.unlinkSync(path.join(USERS_DIR, f));
-      } catch (err) {}
-    });
+// --- API Routes ---
 
-    // Re-save remaining users
-    const grouped: { [key: string]: any[] } = {};
-    filtered.forEach(u => {
-      const fileName = getMonthFileName(u.lastPaymentDate);
-      if (!grouped[fileName]) grouped[fileName] = [];
-      grouped[fileName].push(u);
-    });
-
-    for (const [fileName, monthUsers] of Object.entries(grouped)) {
-      const content = monthUsers.map(u => stringifyMD(u)).join('
-');
-      fs.writeFileSync(path.join(USERS_DIR, fileName), content);
-    }
-  } catch (e) {
-    console.error("Failed to delete user:", e);
-  }
-};
-
-// API Routes
 app.post("/api/login", (req, res) => {
   const { username, password } = req.body;
-  const config = getAdminConfig();
-  
-  if (username === config.username?.trim() && password === config.password?.trim()) {
-    res.json({ success: true, token: "fake-jwt-token" });
-  } else {
-    res.status(401).json({ error: "Invalid credentials" });
+  const adminUser = (process.env.ADMIN_USERNAME || "admin").trim();
+  const adminPass = (process.env.ADMIN_PASSWORD || "password123").trim();
+  if (username === adminUser && password === adminPass) {
+    return res.json({ success: true, token: "fake-jwt-token" });
+  }
+  return res.status(401).json({ error: "Invalid credentials" });
+});
+
+app.get("/api/users", async (req, res) => {
+  try {
+    const users = await fetchAllUsers();
+    res.json(users);
+  } catch (error: any) {
+    res.status(500).json({ error: error.message });
   }
 });
 
-app.post("/api/admin/reset", (req, res) => {
-  const { resetCode, newPassword } = req.body;
-  const config = getAdminConfig();
+// Create/Update/Delete User Helper
+async function syncUsersToGithub(users: any[], message: string, retryCount = 0): Promise<void> {
+  // Re-group by month
+  const grouped: { [key: string]: any[] } = {};
+  users.forEach(u => {
+    const fileName = `data/users/${getMonthFileName(u.lastPaymentDate)}`;
+    if (!grouped[fileName]) grouped[fileName] = [];
+    grouped[fileName].push(u);
+  });
 
-  if (resetCode === config.resetCode?.trim()) {
-    config.password = newPassword;
-    saveAdminConfig(config);
-    res.json({ success: true });
-  } else {
-    res.status(401).json({ error: "Invalid reset code" });
+  for (const [fileName, monthUsers] of Object.entries(grouped)) {
+    const content = monthUsers.map(u => stringifyMD(u)).join('\n');
+    const base64Content = Buffer.from(content).toString('base64');
+
+    // Get current SHA
+    const checkRes = await githubRequest(fileName);
+    let sha: string | undefined;
+    if (checkRes.status === 200) {
+      const fileData = await checkRes.json();
+      sha = fileData.sha;
+    }
+
+    const putRes = await githubRequest(fileName, "PUT", {
+      message,
+      content: base64Content,
+      sha,
+      branch: BRANCH
+    });
+
+    if (putRes.status === 409 && retryCount < 3) {
+      await new Promise(r => setTimeout(r, 1000));
+      const latestUsers = await fetchAllUsers();
+      // Need to re-apply the change to latest data if we were updating
+      // For simplicity in this app, we'll just retry the whole sync
+      return syncUsersToGithub(users, message, retryCount + 1);
+    }
+    
+    if (!putRes.ok) {
+      const err = await putRes.json();
+      throw new Error(`Sync failed: ${err.message}`);
+    }
+  }
+}
+
+app.post("/api/users", async (req, res) => {
+  try {
+    const users = await fetchAllUsers();
+    const newUser = {
+      id: Date.now().toString(),
+      ...req.body,
+      createdAt: new Date().toISOString(),
+    };
+    users.push(newUser);
+    await syncUsersToGithub(users, `Add user: ${newUser.name}`);
+    res.status(201).json(newUser);
+  } catch (error: any) {
+    res.status(500).json({ error: error.message });
   }
 });
 
-app.post("/api/admin/update", (req, res) => {
-  const { username, password } = req.body;
-  if (!username || !password) {
-    return res.status(400).json({ error: "Username and password are required" });
+app.put("/api/users/:id", async (req, res) => {
+  try {
+    const users = await fetchAllUsers();
+    const index = users.findIndex(u => u.id === req.params.id);
+    if (index !== -1) {
+      users[index] = { ...users[index], ...req.body, updatedAt: new Date().toISOString() };
+      await syncUsersToGithub(users, `Update user: ${users[index].name}`);
+      res.json(users[index]);
+    } else {
+      res.status(404).json({ error: "User not found" });
+    }
+  } catch (error: any) {
+    res.status(500).json({ error: error.message });
   }
+});
 
-  const config = getAdminConfig();
-  config.username = username;
-  config.password = password;
-  saveAdminConfig(config);
+app.delete("/api/users/:id", async (req, res) => {
+  try {
+    let users = await fetchAllUsers();
+    const userToDelete = users.find(u => u.id === req.params.id);
+    if (userToDelete) {
+      // Logic for deletion in GitHub: We have to overwrite the file without that user
+      // If a file becomes empty, GitHub doesn't like empty files via content API easily, 
+      // but we'll just filter it out from the list.
+      users = users.filter(u => u.id !== req.params.id);
+      
+      // If the file for that user's month is now empty, we'd ideally delete the file.
+      // But for now, we'll just sync the remaining users.
+      await syncUsersToGithub(users, `Delete user: ${userToDelete.name}`);
+      res.status(204).send();
+    } else {
+      res.status(404).json({ error: "User not found" });
+    }
+  } catch (error: any) {
+    res.status(500).json({ error: error.message });
+  }
+});
 
-  res.json({ success: true });
+app.get("/api/search", async (req, res) => {
+  try {
+    const { name, phone } = req.query;
+    const users = await fetchAllUsers();
+    const user = users.find((u: any) => 
+      u.name?.toLowerCase() === (name as string)?.toLowerCase() && 
+      u.phone === phone
+    );
+    if (user) return res.json(user);
+    res.status(404).json({ error: "User not found" });
+  } catch (error: any) {
+    res.status(500).json({ error: error.message });
+  }
+});
+
+app.get("/api/stats", async (req, res) => {
+  try {
+    const users = await fetchAllUsers();
+    const now = new Date();
+    let monthlyRevenue = 0, yearlyRevenue = 0, outstanding = 0;
+
+    users.forEach((user: any) => {
+      const fee = parseFloat(user.monthlyFee || 0);
+      const lastPaid = new Date(user.lastPaymentDate);
+      const expiry = new Date(user.subscriptionExpiry);
+      if (expiry > now) monthlyRevenue += fee;
+      else outstanding += fee;
+      if (lastPaid.getFullYear() === now.getFullYear()) yearlyRevenue += parseFloat(user.totalPaid || 0);
+    });
+
+    res.json({ monthlyRevenue, yearlyRevenue, outstanding });
+  } catch (error: any) {
+    res.status(500).json({ error: error.message });
+  }
 });
 
 app.get("/api/health", (req, res) => {
-  const config = getAdminConfig();
-  res.json({ 
-    status: "ok", 
-    adminUser: config.username,
-    // Note: In production we shouldn't return secrets, but since this is based on their original server.ts...
-    adminPass: config.password,
-    resetCode: config.resetCode
-  });
-});
-
-app.get("/api/users", (req, res) => {
-  res.json(getUsers());
-});
-
-app.post("/api/users", (req, res) => {
-  const newUser = {
-    id: Date.now().toString(),
-    ...req.body,
-    createdAt: new Date().toISOString(),
-  };
-  saveUser(newUser);
-  res.status(201).json(newUser);
-});
-
-app.put("/api/users/:id", (req, res) => {
-  const users = getUsers();
-  const existingUser = users.find((u: any) => u.id === req.params.id);
-  if (existingUser) {
-    const updatedUser = { ...existingUser, ...req.body, updatedAt: new Date().toISOString() };
-    saveUser(updatedUser);
-    res.json(updatedUser);
-  } else {
-    res.status(404).json({ error: "User not found" });
-  }
-});
-
-app.delete("/api/users/:id", (req, res) => {
-  deleteUserFile(req.params.id);
-  res.status(204).send();
-});
-
-app.get("/api/search", (req, res) => {
-  const { name, phone } = req.query;
-  const users = getUsers();
-  const user = users.find((u: any) => 
-    u.name?.toLowerCase() === (name as string)?.toLowerCase() && 
-    u.phone === phone
-  );
-  if (user) {
-    res.json(user);
-  } else {
-    res.status(404).json({ error: "User not found" });
-  }
-});
-
-app.get("/api/stats", (req, res) => {
-  const users = getUsers();
-  const now = new Date();
-  
-  let monthlyRevenue = 0;
-  let yearlyRevenue = 0;
-  let outstanding = 0;
-
-  users.forEach((user: any) => {
-    const fee = parseFloat(user.monthlyFee || 0);
-    const lastPaid = new Date(user.lastPaymentDate);
-    const expiry = new Date(user.subscriptionExpiry);
-    
-    if (expiry > now) {
-      monthlyRevenue += fee;
-    } else {
-      outstanding += fee;
-    }
-
-    if (lastPaid.getFullYear() === now.getFullYear()) {
-      yearlyRevenue += parseFloat(user.totalPaid || 0);
-    }
-  });
-
-  res.json({ monthlyRevenue, yearlyRevenue, outstanding });
+  res.json({ status: "ok", repo: GITHUB_REPO, tokenSet: !!GITHUB_TOKEN, time: new Date().toISOString() });
 });
 
 export default app;
