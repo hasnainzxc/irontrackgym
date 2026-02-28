@@ -10,19 +10,21 @@ app.use(express.json());
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 
-// On Vercel, /tmp is the only writable directory
-const USERS_DIR = "/tmp/users";
+// 1. DATA_DIR: The "frozen" data from your repo (ready-only in Vercel)
+// 2. USERS_DIR: The temporary storage (writable but ephemeral)
+const REPO_DATA_DIR = path.join(process.cwd(), "data", "users");
+const TMP_USERS_DIR = "/tmp/users";
 
-// Ensure users directory exists in /tmp
+// Ensure tmp directory exists
 try {
-  if (!fs.existsSync(USERS_DIR)) {
-    fs.mkdirSync(USERS_DIR, { recursive: true });
+  if (!fs.existsSync(TMP_USERS_DIR)) {
+    fs.mkdirSync(TMP_USERS_DIR, { recursive: true });
   }
 } catch (e) {
   console.error("Directory creation failed:", e);
 }
 
-// Helper to read/write users as .md files
+// Helper to parse the .md files
 const parseMD = (content: string) => {
   const users: any[] = [];
   const blocks = content.split(/---/).filter(b => b.trim().length > 0);
@@ -62,9 +64,40 @@ const getMonthFileName = (dateStr?: string) => {
   return `${months[date.getMonth()]}-${date.getFullYear()}.md`;
 };
 
+// --- Storage Logic ---
+
+const getAllUsers = () => {
+  let allUsers: any[] = [];
+  
+  // 1. Read from Repo (dummy data/committed data)
+  if (fs.existsSync(REPO_DATA_DIR)) {
+    const repoFiles = fs.readdirSync(REPO_DATA_DIR).filter(f => f.endsWith('.md'));
+    for (const file of repoFiles) {
+      const content = fs.readFileSync(path.join(REPO_DATA_DIR, file), 'utf-8');
+      allUsers = [...allUsers, ...parseMD(content)];
+    }
+  }
+
+  // 2. Read from Tmp (new data added since server started)
+  if (fs.existsSync(TMP_USERS_DIR)) {
+    const tmpFiles = fs.readdirSync(TMP_USERS_DIR).filter(f => f.endsWith('.md'));
+    for (const file of tmpFiles) {
+      const content = fs.readFileSync(path.join(TMP_USERS_DIR, file), 'utf-8');
+      const tmpUsers = parseMD(content);
+      // Filter out duplicates if they exist (prefer tmp over repo)
+      tmpUsers.forEach(tu => {
+        const index = allUsers.findIndex(au => au.id === tu.id);
+        if (index !== -1) allUsers[index] = tu;
+        else allUsers.push(tu);
+      });
+    }
+  }
+  
+  return allUsers;
+};
+
 // --- API Routes ---
 
-// Login: Strictly uses Environment Variables on Vercel
 app.post("/api/login", (req, res) => {
   try {
     const { username, password } = req.body;
@@ -80,7 +113,6 @@ app.post("/api/login", (req, res) => {
   }
 });
 
-// Reset: Uses Environment Variables
 app.post("/api/admin/reset", (req, res) => {
   try {
     const { resetCode, newPassword } = req.body;
@@ -102,22 +134,11 @@ app.post("/api/admin/update", (req, res) => {
 app.get("/api/health", (req, res) => {
   res.json({ 
     status: "ok", 
-    envConfigured: !!process.env.ADMIN_USERNAME,
-    usersDir: USERS_DIR
+    repoDir: REPO_DATA_DIR,
+    tmpDir: TMP_USERS_DIR,
+    envConfigured: !!process.env.ADMIN_USERNAME
   });
 });
-
-// Users: Reading from /tmp (will be empty on every cold start)
-const getAllUsers = () => {
-  if (!fs.existsSync(USERS_DIR)) return [];
-  const files = fs.readdirSync(USERS_DIR).filter(f => f.endsWith('.md'));
-  let allUsers: any[] = [];
-  for (const file of files) {
-    const content = fs.readFileSync(path.join(USERS_DIR, file), 'utf-8');
-    allUsers = [...allUsers, ...parseMD(content)];
-  }
-  return allUsers;
-};
 
 app.get("/api/users", (req, res) => {
   try {
@@ -136,7 +157,7 @@ app.post("/api/users", (req, res) => {
     };
     
     const fileName = getMonthFileName(newUser.lastPaymentDate);
-    const filePath = path.join(USERS_DIR, fileName);
+    const filePath = path.join(TMP_USERS_DIR, fileName);
     fs.appendFileSync(filePath, stringifyMD(newUser));
     
     res.status(201).json(newUser);
@@ -191,7 +212,6 @@ app.get("/api/stats", (req, res) => {
   }
 });
 
-// Generic 404 for other API routes
 app.all("/api/*", (req, res) => {
   res.status(404).json({ error: `Route ${req.url} not found` });
 });
