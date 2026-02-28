@@ -1,0 +1,330 @@
+import express from "express";
+import { createServer as createViteServer } from "vite";
+import fs from "fs";
+import path from "path";
+import { fileURLToPath } from "url";
+import "dotenv/config";
+
+const __filename = fileURLToPath(import.meta.url);
+const __dirname = path.dirname(__filename);
+
+const DATA_DIR = path.join(__dirname, "data");
+const USERS_DIR = path.join(DATA_DIR, "users");
+const ADMIN_FILE = path.join(DATA_DIR, "admin.md");
+
+// Ensure data directories exist
+if (!fs.existsSync(DATA_DIR)) {
+  fs.mkdirSync(DATA_DIR);
+}
+if (!fs.existsSync(USERS_DIR)) {
+  fs.mkdirSync(USERS_DIR);
+}
+
+const app = express();
+app.use(express.json());
+
+const PORT = 3000;
+
+// Helper to read/write users as .md files
+const parseMD = (content: string) => {
+  const users: any[] = [];
+  // Split by "---" and filter out empty blocks
+  const blocks = content.split(/---/).filter(b => b.trim().length > 0);
+  
+  for (const block of blocks) {
+    const lines = block.trim().split('\n');
+    const data: any = {};
+    let hasData = false;
+    lines.forEach(line => {
+      const colonIndex = line.indexOf(':');
+      if (colonIndex !== -1) {
+        const key = line.substring(0, colonIndex).trim();
+        const value = line.substring(colonIndex + 1).trim();
+        if (key) {
+          data[key] = value;
+          hasData = true;
+        }
+      }
+    });
+    if (hasData) users.push(data);
+  }
+  return users;
+};
+
+const stringifyMD = (data: any) => {
+  let md = '---\n';
+  for (const [key, value] of Object.entries(data)) {
+    md += `${key}: ${value}\n`;
+  }
+  md += '---\n';
+  return md;
+};
+
+const getMonthFileName = (dateStr?: string) => {
+  const date = dateStr ? new Date(dateStr) : new Date();
+  const months = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+  return `${months[date.getMonth()]}-${date.getFullYear()}.md`;
+};
+
+// Admin config helpers
+const getAdminConfig = () => {
+  if (!fs.existsSync(ADMIN_FILE)) {
+    const defaultConfig = {
+      username: process.env.ADMIN_USERNAME || "admin",
+      password: process.env.ADMIN_PASSWORD || "password123",
+      resetCode: process.env.RESET_CODE || "GYM1234"
+    };
+    fs.writeFileSync(ADMIN_FILE, stringifyMD(defaultConfig));
+    return defaultConfig;
+  }
+  const content = fs.readFileSync(ADMIN_FILE, 'utf-8');
+  const configs = parseMD(content);
+  return (configs && configs.length > 0) ? configs[0] : { username: "admin", password: "password123", resetCode: "GYM1234" };
+};
+
+const saveAdminConfig = (config: any) => {
+  fs.writeFileSync(ADMIN_FILE, stringifyMD(config));
+};
+
+const getUsers = () => {
+  if (!fs.existsSync(USERS_DIR)) {
+    fs.mkdirSync(USERS_DIR, { recursive: true });
+    return [];
+  }
+  const files = fs.readdirSync(USERS_DIR).filter(f => f.endsWith('.md'));
+  let allUsers: any[] = [];
+  for (const file of files) {
+    try {
+      const content = fs.readFileSync(path.join(USERS_DIR, file), 'utf-8');
+      const users = parseMD(content);
+      allUsers = [...allUsers, ...users];
+    } catch (err) {
+      console.error(`Error reading file ${file}:`, err);
+    }
+  }
+  return allUsers;
+};
+
+const saveUser = (user: any) => {
+  const users = getUsers();
+  const existingIndex = users.findIndex(u => u.id === user.id);
+  
+  if (existingIndex !== -1) {
+    users[existingIndex] = { ...users[existingIndex], ...user };
+  } else {
+    users.push(user);
+  }
+
+  // Ensure directory exists
+  if (!fs.existsSync(USERS_DIR)) {
+    fs.mkdirSync(USERS_DIR, { recursive: true });
+  }
+
+  // Clear existing files to re-group
+  const files = fs.readdirSync(USERS_DIR).filter(f => f.endsWith('.md'));
+  files.forEach(f => {
+    try {
+      fs.unlinkSync(path.join(USERS_DIR, f));
+    } catch (err) {
+      console.error(`Error deleting file ${f}:`, err);
+    }
+  });
+
+  // Re-group all users by month and save
+  const grouped: { [key: string]: any[] } = {};
+  users.forEach(u => {
+    const fileName = getMonthFileName(u.lastPaymentDate);
+    if (!grouped[fileName]) grouped[fileName] = [];
+    grouped[fileName].push(u);
+  });
+
+  for (const [fileName, monthUsers] of Object.entries(grouped)) {
+    const content = monthUsers.map(u => stringifyMD(u)).join('\n');
+    fs.writeFileSync(path.join(USERS_DIR, fileName), content);
+    console.log(`Saved ${monthUsers.length} users to ${fileName}`);
+  }
+};
+
+const deleteUserFile = (id: string) => {
+  const users = getUsers();
+  const filtered = users.filter(u => u.id !== id);
+  
+  // Ensure directory exists
+  if (!fs.existsSync(USERS_DIR)) {
+    fs.mkdirSync(USERS_DIR, { recursive: true });
+    return;
+  }
+
+  // Clear all files first
+  const files = fs.readdirSync(USERS_DIR).filter(f => f.endsWith('.md'));
+  files.forEach(f => {
+    try {
+      fs.unlinkSync(path.join(USERS_DIR, f));
+    } catch (err) {
+      console.error(`Error deleting file ${f}:`, err);
+    }
+  });
+
+  // Re-save remaining users
+  const grouped: { [key: string]: any[] } = {};
+  filtered.forEach(u => {
+    const fileName = getMonthFileName(u.lastPaymentDate);
+    if (!grouped[fileName]) grouped[fileName] = [];
+    grouped[fileName].push(u);
+  });
+
+  for (const [fileName, monthUsers] of Object.entries(grouped)) {
+    const content = monthUsers.map(u => stringifyMD(u)).join('\n');
+    fs.writeFileSync(path.join(USERS_DIR, fileName), content);
+    console.log(`Updated ${fileName} after deletion`);
+  }
+};
+
+// API Routes
+app.post("/api/login", (req, res) => {
+  const { username, password } = req.body;
+  const config = getAdminConfig();
+  
+  const adminUser = config.username.trim();
+  const adminPass = config.password.trim();
+
+  if (username === adminUser && password === adminPass) {
+    res.json({ success: true, token: "fake-jwt-token" });
+  } else {
+    res.status(401).json({ error: "Invalid credentials" });
+  }
+});
+
+app.post("/api/admin/reset", (req, res) => {
+  const { resetCode, newPassword } = req.body;
+  const config = getAdminConfig();
+  const actualResetCode = config.resetCode.trim();
+
+  if (resetCode === actualResetCode) {
+    config.password = newPassword;
+    saveAdminConfig(config);
+    res.json({ success: true });
+  } else {
+    res.status(401).json({ error: "Invalid reset code" });
+  }
+});
+
+app.post("/api/admin/update", (req, res) => {
+  const { username, password } = req.body;
+  if (!username || !password) {
+    return res.status(400).json({ error: "Username and password are required" });
+  }
+
+  const config = getAdminConfig();
+  config.username = username;
+  config.password = password;
+  saveAdminConfig(config);
+
+  res.json({ success: true });
+});
+
+app.get("/api/health", (req, res) => {
+  const config = getAdminConfig();
+  res.json({ 
+    status: "ok", 
+    adminUser: config.username,
+    adminPass: config.password,
+    resetCode: config.resetCode
+  });
+});
+
+app.get("/api/users", (req, res) => {
+  res.json(getUsers());
+});
+
+app.post("/api/users", (req, res) => {
+  const newUser = {
+    id: Date.now().toString(),
+    ...req.body,
+    createdAt: new Date().toISOString(),
+  };
+  saveUser(newUser);
+  res.status(201).json(newUser);
+});
+
+app.put("/api/users/:id", (req, res) => {
+  const users = getUsers();
+  const existingUser = users.find((u: any) => u.id === req.params.id);
+  if (existingUser) {
+    const updatedUser = { ...existingUser, ...req.body, updatedAt: new Date().toISOString() };
+    saveUser(updatedUser);
+    res.json(updatedUser);
+  } else {
+    res.status(404).json({ error: "User not found" });
+  }
+});
+
+app.delete("/api/users/:id", (req, res) => {
+  deleteUserFile(req.params.id);
+  res.status(204).send();
+});
+
+// Public search route
+app.get("/api/search", (req, res) => {
+  const { name, phone } = req.query;
+  const users = getUsers();
+  const user = users.find((u: any) => 
+    u.name.toLowerCase() === (name as string).toLowerCase() && 
+    u.phone === phone
+  );
+  if (user) {
+    res.json(user);
+  } else {
+    res.status(404).json({ error: "User not found" });
+  }
+});
+
+// Revenue stats
+app.get("/api/stats", (req, res) => {
+  const users = getUsers();
+  const now = new Date();
+  
+  let monthlyRevenue = 0;
+  let yearlyRevenue = 0;
+  let outstanding = 0;
+
+  users.forEach((user: any) => {
+    const fee = parseFloat(user.monthlyFee || 0);
+    const lastPaid = new Date(user.lastPaymentDate);
+    const expiry = new Date(user.subscriptionExpiry);
+    
+    // Simple logic for stats
+    if (expiry > now) {
+      monthlyRevenue += fee; // Assuming they paid for this month
+    } else {
+      outstanding += fee;
+    }
+
+    if (lastPaid.getFullYear() === now.getFullYear()) {
+      yearlyRevenue += parseFloat(user.totalPaid || 0);
+    }
+  });
+
+  res.json({ monthlyRevenue, yearlyRevenue, outstanding });
+});
+
+async function startServer() {
+  if (process.env.NODE_ENV !== "production") {
+    const vite = await createViteServer({
+      server: { middlewareMode: true },
+      appType: "spa",
+    });
+    app.use(vite.middlewares);
+  } else {
+    app.use(express.static(path.join(__dirname, "dist")));
+    app.get("*", (req, res) => {
+      res.sendFile(path.join(__dirname, "dist", "index.html"));
+    });
+  }
+
+  app.listen(PORT, "0.0.0.0", () => {
+    console.log(`Server running on http://localhost:${PORT}`);
+  });
+}
+
+startServer();

@@ -1,0 +1,5 @@
+{
+  "name": "IronTrack Gym Manager",
+  "description": "A mobile-first gym fee and subscription management app with admin revenue tracking and user status checks.",
+  "requestFramePermissions": []
+}
