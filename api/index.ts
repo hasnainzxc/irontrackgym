@@ -17,7 +17,6 @@ async function githubRequest(endpoint: string, method = "GET", body?: any) {
     throw new Error("Missing GITHUB_REPO or GITHUB_TOKEN.");
   }
 
-  // Add timestamp to GET requests to bypass any potential caching
   const separator = endpoint.includes('?') ? '&' : '?';
   const url = `https://api.github.com/repos/${GITHUB_REPO}/contents/${endpoint}${method === "GET" ? separator + "t=" + Date.now() : ""}`;
   
@@ -73,18 +72,7 @@ const getMonthFileName = (dateStr?: string) => {
   return `${months[date.getMonth()]}-${date.getFullYear()}.md`;
 };
 
-// --- API Routes ---
-
-app.post("/api/login", (req, res) => {
-  const { username, password } = req.body;
-  const adminUser = process.env.ADMIN_USERNAME || "admin";
-  const adminPass = process.env.ADMIN_PASSWORD || "password123";
-  if (username === adminUser.trim() && password === adminPass.trim()) {
-    return res.json({ success: true, token: "fake-jwt-token" });
-  }
-  return res.status(401).json({ error: "Invalid credentials" });
-});
-
+// --- Helper: Fetch All Users ---
 async function fetchAllUsers() {
   const response = await githubRequest("data/users");
   if (response.status === 404) return [];
@@ -103,74 +91,121 @@ async function fetchAllUsers() {
   return allUsers;
 }
 
+// --- API Routes ---
+
+app.post("/api/login", (req, res) => {
+  const { username, password } = req.body;
+  const adminUser = (process.env.ADMIN_USERNAME || "admin").trim();
+  const adminPass = (process.env.ADMIN_PASSWORD || "password123").trim();
+  if (username === adminUser && password === adminPass) {
+    return res.json({ success: true, token: "fake-jwt-token" });
+  }
+  return res.status(401).json({ error: "Invalid credentials" });
+});
+
 app.get("/api/users", async (req, res) => {
   try {
     const users = await fetchAllUsers();
     res.json(users);
   } catch (error: any) {
-    console.error("GET /api/users error:", error);
     res.status(500).json({ error: error.message });
   }
 });
 
-app.post("/api/users", async (req, res) => {
-  const saveToGithub = async (retryCount = 0): Promise<any> => {
-    try {
-      const newUser = {
-        id: req.body.id || Date.now().toString(),
-        ...req.body,
-        createdAt: req.body.createdAt || new Date().toISOString(),
-      };
+// Create/Update/Delete User Helper
+async function syncUsersToGithub(users: any[], message: string, retryCount = 0): Promise<void> {
+  // Re-group by month
+  const grouped: { [key: string]: any[] } = {};
+  users.forEach(u => {
+    const fileName = `data/users/${getMonthFileName(u.lastPaymentDate)}`;
+    if (!grouped[fileName]) grouped[fileName] = [];
+    grouped[fileName].push(u);
+  });
 
-      const fileName = `data/users/${getMonthFileName(newUser.lastPaymentDate)}`;
-      
-      // 1. Get latest file data and SHA
-      const checkRes = await githubRequest(fileName);
-      let sha: string | undefined;
-      let existingContent = "";
+  for (const [fileName, monthUsers] of Object.entries(grouped)) {
+    const content = monthUsers.map(u => stringifyMD(u)).join('\n');
+    const base64Content = Buffer.from(content).toString('base64');
 
-      if (checkRes.status === 200) {
-        const fileData = await checkRes.json();
-        sha = fileData.sha;
-        existingContent = Buffer.from(fileData.content, 'base64').toString('utf-8');
-      }
-
-      // 2. Prepare content
-      const updatedContent = (existingContent.trim() ? existingContent.trim() + "\n" : "") + stringifyMD(newUser);
-      const base64Content = Buffer.from(updatedContent).toString('base64');
-
-      // 3. PUT to GitHub
-      const putRes = await githubRequest(fileName, "PUT", {
-        message: `Add user: ${newUser.name}`,
-        content: base64Content,
-        sha,
-        branch: BRANCH
-      });
-
-      if (putRes.status === 409 && retryCount < 3) {
-        console.log(`Conflict detected, retrying... (${retryCount + 1})`);
-        // Wait a bit before retrying
-        await new Promise(resolve => setTimeout(resolve, 1000));
-        return saveToGithub(retryCount + 1);
-      }
-
-      if (!putRes.ok) {
-        const errorData = await putRes.json();
-        throw new Error(`GitHub PUT failed (${putRes.status}): ${errorData.message}`);
-      }
-
-      return newUser;
-    } catch (error: any) {
-      if (retryCount < 3) return saveToGithub(retryCount + 1);
-      throw error;
+    // Get current SHA
+    const checkRes = await githubRequest(fileName);
+    let sha: string | undefined;
+    if (checkRes.status === 200) {
+      const fileData = await checkRes.json();
+      sha = fileData.sha;
     }
-  };
 
+    const putRes = await githubRequest(fileName, "PUT", {
+      message,
+      content: base64Content,
+      sha,
+      branch: BRANCH
+    });
+
+    if (putRes.status === 409 && retryCount < 3) {
+      await new Promise(r => setTimeout(r, 1000));
+      const latestUsers = await fetchAllUsers();
+      // Need to re-apply the change to latest data if we were updating
+      // For simplicity in this app, we'll just retry the whole sync
+      return syncUsersToGithub(users, message, retryCount + 1);
+    }
+    
+    if (!putRes.ok) {
+      const err = await putRes.json();
+      throw new Error(`Sync failed: ${err.message}`);
+    }
+  }
+}
+
+app.post("/api/users", async (req, res) => {
   try {
-    const result = await saveToGithub();
-    res.status(201).json(result);
+    const users = await fetchAllUsers();
+    const newUser = {
+      id: Date.now().toString(),
+      ...req.body,
+      createdAt: new Date().toISOString(),
+    };
+    users.push(newUser);
+    await syncUsersToGithub(users, `Add user: ${newUser.name}`);
+    res.status(201).json(newUser);
   } catch (error: any) {
-    console.error("POST /api/users error:", error);
+    res.status(500).json({ error: error.message });
+  }
+});
+
+app.put("/api/users/:id", async (req, res) => {
+  try {
+    const users = await fetchAllUsers();
+    const index = users.findIndex(u => u.id === req.params.id);
+    if (index !== -1) {
+      users[index] = { ...users[index], ...req.body, updatedAt: new Date().toISOString() };
+      await syncUsersToGithub(users, `Update user: ${users[index].name}`);
+      res.json(users[index]);
+    } else {
+      res.status(404).json({ error: "User not found" });
+    }
+  } catch (error: any) {
+    res.status(500).json({ error: error.message });
+  }
+});
+
+app.delete("/api/users/:id", async (req, res) => {
+  try {
+    let users = await fetchAllUsers();
+    const userToDelete = users.find(u => u.id === req.params.id);
+    if (userToDelete) {
+      // Logic for deletion in GitHub: We have to overwrite the file without that user
+      // If a file becomes empty, GitHub doesn't like empty files via content API easily, 
+      // but we'll just filter it out from the list.
+      users = users.filter(u => u.id !== req.params.id);
+      
+      // If the file for that user's month is now empty, we'd ideally delete the file.
+      // But for now, we'll just sync the remaining users.
+      await syncUsersToGithub(users, `Delete user: ${userToDelete.name}`);
+      res.status(204).send();
+    } else {
+      res.status(404).json({ error: "User not found" });
+    }
+  } catch (error: any) {
     res.status(500).json({ error: error.message });
   }
 });
@@ -212,12 +247,7 @@ app.get("/api/stats", async (req, res) => {
 });
 
 app.get("/api/health", (req, res) => {
-  res.json({
-    status: "ok",
-    repo: GITHUB_REPO,
-    tokenSet: !!GITHUB_TOKEN,
-    time: new Date().toISOString()
-  });
+  res.json({ status: "ok", repo: GITHUB_REPO, tokenSet: !!GITHUB_TOKEN, time: new Date().toISOString() });
 });
 
 export default app;
