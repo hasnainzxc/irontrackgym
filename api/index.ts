@@ -3,29 +3,24 @@ import fs from "fs";
 import path from "path";
 import { fileURLToPath } from "url";
 
+const app = express();
+app.use(express.json());
+
+// Helper for relative paths in ESM
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 
-// On Vercel, we should use /tmp for any temporary file operations, 
-// but note that this won't persist across requests reliably.
-const DATA_DIR = process.env.VERCEL ? "/tmp" : path.join(__dirname, "..", "data");
-const USERS_DIR = path.join(DATA_DIR, "users");
-const ADMIN_FILE = path.join(DATA_DIR, "admin.md");
+// On Vercel, /tmp is the only writable directory
+const USERS_DIR = "/tmp/users";
 
-// Ensure data directories exist (best effort)
+// Ensure users directory exists in /tmp
 try {
-  if (!fs.existsSync(DATA_DIR)) {
-    fs.mkdirSync(DATA_DIR, { recursive: true });
-  }
   if (!fs.existsSync(USERS_DIR)) {
     fs.mkdirSync(USERS_DIR, { recursive: true });
   }
 } catch (e) {
-  console.error("Failed to create data directories:", e);
+  console.error("Directory creation failed:", e);
 }
-
-const app = express();
-app.use(express.json());
 
 // Helper to read/write users as .md files
 const parseMD = (content: string) => {
@@ -33,8 +28,7 @@ const parseMD = (content: string) => {
   const blocks = content.split(/---/).filter(b => b.trim().length > 0);
   
   for (const block of blocks) {
-    const lines = block.trim().split('
-');
+    const lines = block.trim().split('\n');
     const data: any = {};
     let hasData = false;
     lines.forEach(line => {
@@ -54,14 +48,11 @@ const parseMD = (content: string) => {
 };
 
 const stringifyMD = (data: any) => {
-  let md = '---
-';
+  let md = '---\n';
   for (const [key, value] of Object.entries(data)) {
-    md += `${key}: ${value}
-`;
+    md += `${key}: ${value}\n`;
   }
-  md += '---
-';
+  md += '---\n';
   return md;
 };
 
@@ -71,240 +62,107 @@ const getMonthFileName = (dateStr?: string) => {
   return `${months[date.getMonth()]}-${date.getFullYear()}.md`;
 };
 
-// Admin config helpers
-const getAdminConfig = () => {
-  const envConfig = {
-    username: process.env.ADMIN_USERNAME || "admin",
-    password: process.env.ADMIN_PASSWORD || "password123",
-    resetCode: process.env.RESET_CODE || "GYM1234"
-  };
+// --- API Routes ---
 
-  try {
-    if (!fs.existsSync(ADMIN_FILE)) {
-      // Don't try to write on Vercel if it might fail, just return env
-      if (!process.env.VERCEL) {
-        fs.writeFileSync(ADMIN_FILE, stringifyMD(envConfig));
-      }
-      return envConfig;
-    }
-    const content = fs.readFileSync(ADMIN_FILE, 'utf-8');
-    const configs = parseMD(content);
-    return (configs && configs.length > 0) ? configs[0] : envConfig;
-  } catch (e) {
-    return envConfig;
-  }
-};
-
-const saveAdminConfig = (config: any) => {
-  try {
-    fs.writeFileSync(ADMIN_FILE, stringifyMD(config));
-  } catch (e) {
-    console.error("Failed to save admin config:", e);
-  }
-};
-
-const getUsers = () => {
-  try {
-    if (!fs.existsSync(USERS_DIR)) {
-      return [];
-    }
-    const files = fs.readdirSync(USERS_DIR).filter(f => f.endsWith('.md'));
-    let allUsers: any[] = [];
-    for (const file of files) {
-      try {
-        const content = fs.readFileSync(path.join(USERS_DIR, file), 'utf-8');
-        const users = parseMD(content);
-        allUsers = [...allUsers, ...users];
-      } catch (err) {
-        console.error(`Error reading file ${file}:`, err);
-      }
-    }
-    return allUsers;
-  } catch (e) {
-    return [];
-  }
-};
-
-const saveUser = (user: any) => {
-  const users = getUsers();
-  const existingIndex = users.findIndex(u => u.id === user.id);
-  
-  if (existingIndex !== -1) {
-    users[existingIndex] = { ...users[existingIndex], ...user };
-  } else {
-    users.push(user);
-  }
-
-  try {
-    // Re-group all users by month and save
-    const grouped: { [key: string]: any[] } = {};
-    users.forEach(u => {
-      const fileName = getMonthFileName(u.lastPaymentDate);
-      if (!grouped[fileName]) grouped[fileName] = [];
-      grouped[fileName].push(u);
-    });
-
-    for (const [fileName, monthUsers] of Object.entries(grouped)) {
-      const content = monthUsers.map(u => stringifyMD(u)).join('
-');
-      fs.writeFileSync(path.join(USERS_DIR, fileName), content);
-    }
-  } catch (e) {
-    console.error("Failed to save user:", e);
-  }
-};
-
-const deleteUserFile = (id: string) => {
-  const users = getUsers();
-  const filtered = users.filter(u => u.id !== id);
-  
-  try {
-    // Clear all files first (risky on serverless but follows original logic)
-    const files = fs.readdirSync(USERS_DIR).filter(f => f.endsWith('.md'));
-    files.forEach(f => {
-      try {
-        fs.unlinkSync(path.join(USERS_DIR, f));
-      } catch (err) {}
-    });
-
-    // Re-save remaining users
-    const grouped: { [key: string]: any[] } = {};
-    filtered.forEach(u => {
-      const fileName = getMonthFileName(u.lastPaymentDate);
-      if (!grouped[fileName]) grouped[fileName] = [];
-      grouped[fileName].push(u);
-    });
-
-    for (const [fileName, monthUsers] of Object.entries(grouped)) {
-      const content = monthUsers.map(u => stringifyMD(u)).join('
-');
-      fs.writeFileSync(path.join(USERS_DIR, fileName), content);
-    }
-  } catch (e) {
-    console.error("Failed to delete user:", e);
-  }
-};
-
-// API Routes
+// Login: Strictly uses Environment Variables on Vercel
 app.post("/api/login", (req, res) => {
-  const { username, password } = req.body;
-  const config = getAdminConfig();
-  
-  if (username === config.username?.trim() && password === config.password?.trim()) {
-    res.json({ success: true, token: "fake-jwt-token" });
-  } else {
-    res.status(401).json({ error: "Invalid credentials" });
+  try {
+    const { username, password } = req.body;
+    const adminUser = process.env.ADMIN_USERNAME || "admin";
+    const adminPass = process.env.ADMIN_PASSWORD || "password123";
+
+    if (username === adminUser.trim() && password === adminPass.trim()) {
+      return res.json({ success: true, token: "fake-jwt-token" });
+    }
+    return res.status(401).json({ error: "Invalid credentials" });
+  } catch (error: any) {
+    res.status(500).json({ error: error.message });
   }
 });
 
+// Reset: Uses Environment Variables
 app.post("/api/admin/reset", (req, res) => {
-  const { resetCode, newPassword } = req.body;
-  const config = getAdminConfig();
+  try {
+    const { resetCode, newPassword } = req.body;
+    const actualResetCode = process.env.RESET_CODE || "GYM1234";
 
-  if (resetCode === config.resetCode?.trim()) {
-    config.password = newPassword;
-    saveAdminConfig(config);
-    res.json({ success: true });
-  } else {
-    res.status(401).json({ error: "Invalid reset code" });
+    if (resetCode === actualResetCode.trim()) {
+      // Note: We can't persist the new password to .env at runtime.
+      // The user should update it in Vercel Dashboard.
+      return res.json({ success: true, message: "Code valid. Please update password in Vercel Dashboard." });
+    }
+    return res.status(401).json({ error: "Invalid reset code" });
+  } catch (error: any) {
+    res.status(500).json({ error: error.message });
   }
-});
-
-app.post("/api/admin/update", (req, res) => {
-  const { username, password } = req.body;
-  if (!username || !password) {
-    return res.status(400).json({ error: "Username and password are required" });
-  }
-
-  const config = getAdminConfig();
-  config.username = username;
-  config.password = password;
-  saveAdminConfig(config);
-
-  res.json({ success: true });
 });
 
 app.get("/api/health", (req, res) => {
-  const config = getAdminConfig();
   res.json({ 
     status: "ok", 
-    adminUser: config.username,
-    // Note: In production we shouldn't return secrets, but since this is based on their original server.ts...
-    adminPass: config.password,
-    resetCode: config.resetCode
+    envConfigured: !!process.env.ADMIN_USERNAME,
+    usersDir: USERS_DIR
   });
 });
 
+// Users: Reading from /tmp (will be empty on every cold start)
 app.get("/api/users", (req, res) => {
-  res.json(getUsers());
+  try {
+    if (!fs.existsSync(USERS_DIR)) return res.json([]);
+    const files = fs.readdirSync(USERS_DIR).filter(f => f.endsWith('.md'));
+    let allUsers: any[] = [];
+    for (const file of files) {
+      const content = fs.readFileSync(path.join(USERS_DIR, file), 'utf-8');
+      allUsers = [...allUsers, ...parseMD(content)];
+    }
+    res.json(allUsers);
+  } catch (error: any) {
+    res.status(500).json({ error: error.message });
+  }
 });
 
 app.post("/api/users", (req, res) => {
-  const newUser = {
-    id: Date.now().toString(),
-    ...req.body,
-    createdAt: new Date().toISOString(),
-  };
-  saveUser(newUser);
-  res.status(201).json(newUser);
-});
-
-app.put("/api/users/:id", (req, res) => {
-  const users = getUsers();
-  const existingUser = users.find((u: any) => u.id === req.params.id);
-  if (existingUser) {
-    const updatedUser = { ...existingUser, ...req.body, updatedAt: new Date().toISOString() };
-    saveUser(updatedUser);
-    res.json(updatedUser);
-  } else {
-    res.status(404).json({ error: "User not found" });
+  try {
+    const newUser = {
+      id: Date.now().toString(),
+      ...req.body,
+      createdAt: new Date().toISOString(),
+    };
+    
+    const fileName = getMonthFileName(newUser.lastPaymentDate);
+    const filePath = path.join(USERS_DIR, fileName);
+    fs.appendFileSync(filePath, stringifyMD(newUser));
+    
+    res.status(201).json(newUser);
+  } catch (error: any) {
+    res.status(500).json({ error: error.message });
   }
-});
-
-app.delete("/api/users/:id", (req, res) => {
-  deleteUserFile(req.params.id);
-  res.status(204).send();
 });
 
 app.get("/api/search", (req, res) => {
-  const { name, phone } = req.query;
-  const users = getUsers();
-  const user = users.find((u: any) => 
-    u.name?.toLowerCase() === (name as string)?.toLowerCase() && 
-    u.phone === phone
-  );
-  if (user) {
-    res.json(user);
-  } else {
+  try {
+    const { name, phone } = req.query;
+    if (!fs.existsSync(USERS_DIR)) return res.status(404).json({ error: "No users found" });
+    
+    const files = fs.readdirSync(USERS_DIR).filter(f => f.endsWith('.md'));
+    for (const file of files) {
+      const content = fs.readFileSync(path.join(USERS_DIR, file), 'utf-8');
+      const users = parseMD(content);
+      const user = users.find((u: any) => 
+        u.name?.toLowerCase() === (name as string)?.toLowerCase() && 
+        u.phone === phone
+      );
+      if (user) return res.json(user);
+    }
     res.status(404).json({ error: "User not found" });
+  } catch (error: any) {
+    res.status(500).json({ error: error.message });
   }
 });
 
-app.get("/api/stats", (req, res) => {
-  const users = getUsers();
-  const now = new Date();
-  
-  let monthlyRevenue = 0;
-  let yearlyRevenue = 0;
-  let outstanding = 0;
-
-  users.forEach((user: any) => {
-    const fee = parseFloat(user.monthlyFee || 0);
-    const lastPaid = new Date(user.lastPaymentDate);
-    const expiry = new Date(user.subscriptionExpiry);
-    
-    if (expiry > now) {
-      monthlyRevenue += fee;
-    } else {
-      outstanding += fee;
-    }
-
-    if (lastPaid.getFullYear() === now.getFullYear()) {
-      yearlyRevenue += parseFloat(user.totalPaid || 0);
-    }
-  });
-
-  res.json({ monthlyRevenue, yearlyRevenue, outstanding });
+// Generic 404 for other API routes
+app.all("/api/*", (req, res) => {
+  res.status(404).json({ error: `Route ${req.url} not found` });
 });
 
 export default app;
