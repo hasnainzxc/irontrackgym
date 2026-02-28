@@ -87,14 +87,16 @@ app.post("/api/admin/reset", (req, res) => {
     const actualResetCode = process.env.RESET_CODE || "GYM1234";
 
     if (resetCode === actualResetCode.trim()) {
-      // Note: We can't persist the new password to .env at runtime.
-      // The user should update it in Vercel Dashboard.
       return res.json({ success: true, message: "Code valid. Please update password in Vercel Dashboard." });
     }
     return res.status(401).json({ error: "Invalid reset code" });
   } catch (error: any) {
     res.status(500).json({ error: error.message });
   }
+});
+
+app.post("/api/admin/update", (req, res) => {
+  res.json({ success: true, message: "On Vercel, please update credentials in Project Settings > Environment Variables." });
 });
 
 app.get("/api/health", (req, res) => {
@@ -106,16 +108,20 @@ app.get("/api/health", (req, res) => {
 });
 
 // Users: Reading from /tmp (will be empty on every cold start)
+const getAllUsers = () => {
+  if (!fs.existsSync(USERS_DIR)) return [];
+  const files = fs.readdirSync(USERS_DIR).filter(f => f.endsWith('.md'));
+  let allUsers: any[] = [];
+  for (const file of files) {
+    const content = fs.readFileSync(path.join(USERS_DIR, file), 'utf-8');
+    allUsers = [...allUsers, ...parseMD(content)];
+  }
+  return allUsers;
+};
+
 app.get("/api/users", (req, res) => {
   try {
-    if (!fs.existsSync(USERS_DIR)) return res.json([]);
-    const files = fs.readdirSync(USERS_DIR).filter(f => f.endsWith('.md'));
-    let allUsers: any[] = [];
-    for (const file of files) {
-      const content = fs.readFileSync(path.join(USERS_DIR, file), 'utf-8');
-      allUsers = [...allUsers, ...parseMD(content)];
-    }
-    res.json(allUsers);
+    res.json(getAllUsers());
   } catch (error: any) {
     res.status(500).json({ error: error.message });
   }
@@ -142,19 +148,44 @@ app.post("/api/users", (req, res) => {
 app.get("/api/search", (req, res) => {
   try {
     const { name, phone } = req.query;
-    if (!fs.existsSync(USERS_DIR)) return res.status(404).json({ error: "No users found" });
-    
-    const files = fs.readdirSync(USERS_DIR).filter(f => f.endsWith('.md'));
-    for (const file of files) {
-      const content = fs.readFileSync(path.join(USERS_DIR, file), 'utf-8');
-      const users = parseMD(content);
-      const user = users.find((u: any) => 
-        u.name?.toLowerCase() === (name as string)?.toLowerCase() && 
-        u.phone === phone
-      );
-      if (user) return res.json(user);
-    }
+    const users = getAllUsers();
+    const user = users.find((u: any) => 
+      u.name?.toLowerCase() === (name as string)?.toLowerCase() && 
+      u.phone === phone
+    );
+    if (user) return res.json(user);
     res.status(404).json({ error: "User not found" });
+  } catch (error: any) {
+    res.status(500).json({ error: error.message });
+  }
+});
+
+app.get("/api/stats", (req, res) => {
+  try {
+    const users = getAllUsers();
+    const now = new Date();
+    
+    let monthlyRevenue = 0;
+    let yearlyRevenue = 0;
+    let outstanding = 0;
+
+    users.forEach((user: any) => {
+      const fee = parseFloat(user.monthlyFee || 0);
+      const lastPaid = new Date(user.lastPaymentDate);
+      const expiry = new Date(user.subscriptionExpiry);
+      
+      if (expiry > now) {
+        monthlyRevenue += fee;
+      } else {
+        outstanding += fee;
+      }
+
+      if (lastPaid.getFullYear() === now.getFullYear()) {
+        yearlyRevenue += parseFloat(user.totalPaid || 0);
+      }
+    });
+
+    res.json({ monthlyRevenue, yearlyRevenue, outstanding });
   } catch (error: any) {
     res.status(500).json({ error: error.message });
   }
