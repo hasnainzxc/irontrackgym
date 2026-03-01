@@ -124,7 +124,10 @@ app.post("/api/users", async (req, res) => {
       .insert([newUser])
       .select();
 
-    if (error) throw error;
+    if (error) {
+      console.error("Supabase Insert Error:", error);
+      throw error;
+    }
     res.status(201).json(data[0]);
   } catch (error: any) {
     res.status(500).json({ error: error.message });
