@@ -224,60 +224,11 @@ app.get("/api/search", async (req, res) => {
   }
 });
 
-// GET revenue stats
-app.get("/api/stats", async (req, res) => {
-  res.setHeader('Cache-Control', 'no-cache, no-store, must-revalidate');
-  
-  // Hardcoded test response
-  return res.json({ test: "stats-working", monthlyRevenue: 9999, yearlyRevenue: 9999, outstanding: 9999 });
-  
-  // Rest of the code is commented out for testing
-  /*
-  try {
-    let users: any[] = [];
-    
-    console.log("Stats - isSupabaseConfigured:", isSupabaseConfigured, "supabase:", !!supabase);
-    
-    if (isSupabaseConfigured && supabase) {
-      const { data, error } = await supabase.from("users").select("*");
-      console.log("Supabase result - users:", data?.length, "error:", error);
-      if (error) {
-        console.log("Error fetching users:", error);
-        throw error;
-      }
-      users = data || [];
-    } else {
-      console.log("Using local storage");
-      users = getUsersLocal();
-    }
-
-    const now = new Date();
-    console.log("Processing", users.length, "users, now:", now.toISOString());
-    
-    let monthlyRevenue = 0, yearlyRevenue = 0, outstanding = 0;
-
-    users.forEach((user: any) => {
-      const fee = parseFloat(user.monthlyFee || user.monthly_fee || 0);
-      const lastPaid = new Date(user.lastPaymentDate || user.last_payment_date || "1970-01-01");
-      const expiry = new Date(user.subscriptionExpiry || user.subscription_expiry || "1970-01-01");
-      
-      console.log("User:", user.name, "fee:", fee, "expiry:", expiry.toISOString(), ">", now.toISOString(), "=", expiry > now);
-      
-      if (expiry > now) monthlyRevenue += fee;
-      else outstanding += fee;
-      
-      if (lastPaid.getFullYear() === now.getFullYear()) {
-        yearlyRevenue += parseFloat(user.totalPaid || user.total_paid || 0);
-      }
-    });
-
-    console.log("Result:", { monthlyRevenue, yearlyRevenue, outstanding });
-    res.json({ monthlyRevenue, yearlyRevenue, outstanding });
-  } catch (error: any) {
-    console.log("Stats error:", error);
-    res.status(500).json({ error: error.message });
-  }
-  */
+// GET revenue stats - totally new path
+app.get("/api/stats-new", async (req, res) => {
+  res.setHeader('Cache-Control', 'no-cache');
+  res.setHeader('Pragma', 'no-cache');
+  return res.json({ test: "STATS-NEW-WORKING", monthlyRevenue: 8888, yearlyRevenue: 8888, outstanding: 8888 });
 });
 
 app.get("/api/health", (req, res) => {
