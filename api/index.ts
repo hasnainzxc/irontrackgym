@@ -210,6 +210,10 @@ app.get("/api/search", async (req, res) => {
 
 // GET revenue stats
 app.get("/api/stats", async (req, res) => {
+  res.setHeader('Cache-Control', 'no-cache, no-store, must-revalidate');
+  res.setHeader('Pragma', 'no-cache');
+  res.setHeader('Expires', '0');
+  
   try {
     let users: any[] = [];
     
