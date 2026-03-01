@@ -4,6 +4,7 @@ import fs from "fs";
 import path from "path";
 import { fileURLToPath } from "url";
 import "dotenv/config";
+import { createClient } from "@supabase/supabase-js";
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -11,6 +12,18 @@ const __dirname = path.dirname(__filename);
 const DATA_DIR = path.join(__dirname, "data");
 const USERS_DIR = path.join(DATA_DIR, "users");
 const ADMIN_FILE = path.join(DATA_DIR, "admin.md");
+
+// Supabase setup
+const SUPABASE_URL = process.env.SUPABASE_URL || "";
+const SUPABASE_ANON_KEY = process.env.SUPABASE_ANON_KEY || "";
+const isSupabaseConfigured = SUPABASE_URL && SUPABASE_ANON_KEY;
+
+console.log("Supabase config:", { SUPABASE_URL: SUPABASE_URL ? "set" : "not set", SUPABASE_ANON_KEY: SUPABASE_ANON_KEY ? "set" : "not set", isSupabaseConfigured });
+
+let supabase: any = null;
+if (isSupabaseConfigured) {
+  supabase = createClient(SUPABASE_URL, SUPABASE_ANON_KEY);
+}
 
 // Ensure data directories exist
 if (!fs.existsSync(DATA_DIR)) {
@@ -233,8 +246,14 @@ app.get("/api/health", (req, res) => {
   });
 });
 
-app.get("/api/users", (req, res) => {
-  res.json(getUsers());
+app.get("/api/users", async (req, res) => {
+  if (isSupabaseConfigured && supabase) {
+    const { data, error } = await supabase.from("users").select("*").order("created_at", { ascending: false });
+    if (error) throw error;
+    res.json(data || []);
+  } else {
+    res.json(getUsers());
+  }
 });
 
 app.post("/api/users", (req, res) => {
@@ -280,8 +299,17 @@ app.get("/api/search", (req, res) => {
 });
 
 // Revenue stats
-app.get("/api/stats", (req, res) => {
-  const users = getUsers();
+app.get("/api/stats", async (req, res) => {
+  let users: any[] = [];
+  
+  if (isSupabaseConfigured && supabase) {
+    const { data, error } = await supabase.from("users").select("*");
+    if (error) throw error;
+    users = data || [];
+  } else {
+    users = getUsers();
+  }
+  
   const now = new Date();
   
   let monthlyRevenue = 0;
@@ -289,19 +317,18 @@ app.get("/api/stats", (req, res) => {
   let outstanding = 0;
 
   users.forEach((user: any) => {
-    const fee = parseFloat(user.monthlyFee || 0);
-    const lastPaid = new Date(user.lastPaymentDate);
-    const expiry = new Date(user.subscriptionExpiry);
+    const fee = parseFloat(user.monthlyFee || user.monthly_fee || 0);
+    const lastPaid = new Date(user.lastPaymentDate || user.last_payment_date);
+    const expiry = new Date(user.subscriptionExpiry || user.subscription_expiry);
     
-    // Simple logic for stats
     if (expiry > now) {
-      monthlyRevenue += fee; // Assuming they paid for this month
+      monthlyRevenue += fee;
     } else {
       outstanding += fee;
     }
 
     if (lastPaid.getFullYear() === now.getFullYear()) {
-      yearlyRevenue += parseFloat(user.totalPaid || 0);
+      yearlyRevenue += parseFloat(user.totalPaid || user.total_paid || 0);
     }
   });
 
