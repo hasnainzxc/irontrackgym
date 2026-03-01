@@ -11,13 +11,23 @@ const SUPABASE_URL = process.env.SUPABASE_URL || "";
 const SUPABASE_ANON_KEY = process.env.SUPABASE_ANON_KEY || "";
 
 // Check if Supabase is configured
-const isSupabaseConfigured = SUPABASE_URL && SUPABASE_ANON_KEY;
+const isSupabaseConfigured = !!(SUPABASE_URL && SUPABASE_ANON_KEY);
 
 // Initialize Supabase client only if configured
 let supabase: any = null;
 if (isSupabaseConfigured) {
   supabase = createClient(SUPABASE_URL, SUPABASE_ANON_KEY);
 }
+
+// Debug endpoint
+app.get("/api/debug", (req, res) => {
+  res.json({
+    SUPABASE_URL: SUPABASE_URL ? "set" : "not set",
+    SUPABASE_ANON_KEY: SUPABASE_ANON_KEY ? "set" : "not set",
+    isSupabaseConfigured,
+    supabase: supabase ? "initialized" : "null"
+  });
+});
 
 // Local file storage fallback
 const USERS_DIR = path.join(process.cwd(), "data", "users");
