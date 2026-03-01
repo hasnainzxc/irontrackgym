@@ -1,5 +1,7 @@
 import express from "express";
 import { createClient } from "@supabase/supabase-js";
+import fs from "fs";
+import path from "path";
 
 const app = express();
 app.use(express.json());
@@ -8,8 +10,56 @@ app.use(express.json());
 const SUPABASE_URL = process.env.SUPABASE_URL || "";
 const SUPABASE_ANON_KEY = process.env.SUPABASE_ANON_KEY || "";
 
-// Initialize Supabase client
-const supabase = createClient(SUPABASE_URL, SUPABASE_ANON_KEY);
+// Check if Supabase is configured
+const isSupabaseConfigured = SUPABASE_URL && SUPABASE_ANON_KEY;
+
+// Initialize Supabase client only if configured
+let supabase: any = null;
+if (isSupabaseConfigured) {
+  supabase = createClient(SUPABASE_URL, SUPABASE_ANON_KEY);
+}
+
+// Local file storage fallback
+const USERS_DIR = path.join(process.cwd(), "data", "users");
+
+const parseMD = (content: string) => {
+  const users: any[] = [];
+  const blocks = content.split(/---/).filter((b: string) => b.trim().length > 0);
+  for (const block of blocks) {
+    const lines = block.trim().split("\n");
+    const data: any = {};
+    let hasData = false;
+    lines.forEach((line: string) => {
+      const colonIndex = line.indexOf(":");
+      if (colonIndex !== -1) {
+        const key = line.substring(0, colonIndex).trim();
+        const value = line.substring(colonIndex + 1).trim();
+        if (key) {
+          data[key] = value;
+          hasData = true;
+        }
+      }
+    });
+    if (hasData) users.push(data);
+  }
+  return users;
+};
+
+const getUsersLocal = () => {
+  if (!fs.existsSync(USERS_DIR)) return [];
+  const files = fs.readdirSync(USERS_DIR).filter((f: string) => f.endsWith(".md"));
+  let allUsers: any[] = [];
+  for (const file of files) {
+    try {
+      const content = fs.readFileSync(path.join(USERS_DIR, file), "utf-8");
+      const users = parseMD(content);
+      allUsers = [...allUsers, ...users];
+    } catch (err) {
+      console.error(`Error reading file ${file}:`, err);
+    }
+  }
+  return allUsers;
+};
 
 // --- API Routes ---
 
@@ -26,13 +76,27 @@ app.post("/api/login", (req, res) => {
 // GET all users
 app.get("/api/users", async (req, res) => {
   try {
-    const { data, error } = await supabase
-      .from("users")
-      .select("*")
-      .order("created_at", { ascending: false });
+    if (isSupabaseConfigured) {
+      const { data, error } = await supabase
+        .from("users")
+        .select("*")
+        .order("created_at", { ascending: false });
 
-    if (error) throw error;
-    res.json(data || []);
+      if (error) throw error;
+      // Map snake_case to camelCase for frontend compatibility
+      const mapped = (data || []).map((user: any) => ({
+        ...user,
+        monthlyFee: user.monthlyFee ?? user.monthly_fee,
+        admissionFee: user.admissionFee ?? user.admission_fee,
+        lastPaymentDate: user.lastPaymentDate ?? user.last_payment_date,
+        subscriptionExpiry: user.subscriptionExpiry ?? user.subscription_expiry,
+        subscriptionDurationDays: user.subscriptionDurationDays ?? user.subscription_duration_days,
+        totalPaid: user.totalPaid ?? user.total_paid,
+      }));
+      res.json(mapped);
+    } else {
+      res.json(getUsersLocal());
+    }
   } catch (error: any) {
     res.status(500).json({ error: error.message });
   }
@@ -41,9 +105,17 @@ app.get("/api/users", async (req, res) => {
 // ADD a new user
 app.post("/api/users", async (req, res) => {
   try {
+    const { monthlyFee, lastPaymentDate, subscriptionExpiry, subscriptionDurationDays, totalPaid, admissionFee, ...rest } = req.body;
+    
     const newUser = {
       id: Date.now().toString(),
-      ...req.body,
+      ...rest,
+      monthlyFee: monthlyFee || null,
+      admissionFee: admissionFee || null,
+      lastPaymentDate: lastPaymentDate || null,
+      subscriptionExpiry: subscriptionExpiry || null,
+      subscriptionDurationDays: subscriptionDurationDays || null,
+      totalPaid: totalPaid || null,
       created_at: new Date().toISOString(),
     };
 
@@ -65,9 +137,22 @@ app.post("/api/users", async (req, res) => {
 // UPDATE a user
 app.put("/api/users/:id", async (req, res) => {
   try {
+    const { monthlyFee, lastPaymentDate, subscriptionExpiry, subscriptionDurationDays, totalPaid, admissionFee, ...rest } = req.body;
+    
+    const updateData = {
+      ...rest,
+      monthlyFee: monthlyFee ?? undefined,
+      admissionFee: admissionFee ?? undefined,
+      lastPaymentDate: lastPaymentDate ?? undefined,
+      subscriptionExpiry: subscriptionExpiry ?? undefined,
+      subscriptionDurationDays: subscriptionDurationDays ?? undefined,
+      totalPaid: totalPaid ?? undefined,
+      updated_at: new Date().toISOString(),
+    };
+
     const { data, error } = await supabase
       .from("users")
-      .update({ ...req.body, updated_at: new Date().toISOString() })
+      .update(updateData)
       .eq("id", req.params.id)
       .select();
 
@@ -106,7 +191,18 @@ app.get("/api/search", async (req, res) => {
 
     if (error) throw error;
     if (!data) return res.status(404).json({ error: "User not found" });
-    res.json(data);
+    
+    // Map snake_case to camelCase for frontend compatibility
+    const mapped = {
+      ...data,
+      monthlyFee: data.monthlyFee ?? data.monthly_fee,
+      admissionFee: data.admissionFee ?? data.admission_fee,
+      lastPaymentDate: data.lastPaymentDate ?? data.last_payment_date,
+      subscriptionExpiry: data.subscriptionExpiry ?? data.subscription_expiry,
+      subscriptionDurationDays: data.subscriptionDurationDays ?? data.subscription_duration_days,
+      totalPaid: data.totalPaid ?? data.total_paid,
+    };
+    res.json(mapped);
   } catch (error: any) {
     res.status(500).json({ error: error.message });
   }
@@ -115,22 +211,30 @@ app.get("/api/search", async (req, res) => {
 // GET revenue stats
 app.get("/api/stats", async (req, res) => {
   try {
-    const { data: users, error } = await supabase.from("users").select("*");
-    if (error) throw error;
+    let users: any[] = [];
+    
+    if (isSupabaseConfigured) {
+      const { data, error } = await supabase.from("users").select("*");
+      if (error) throw error;
+      users = data || [];
+    } else {
+      users = getUsersLocal();
+    }
 
     const now = new Date();
     let monthlyRevenue = 0, yearlyRevenue = 0, outstanding = 0;
 
-    users?.forEach((user: any) => {
-      const fee = parseFloat(user.monthly_fee || 0);
-      const lastPaid = new Date(user.last_payment_date);
-      const expiry = new Date(user.subscription_expiry);
+    users.forEach((user: any) => {
+      // Supabase uses camelCase field names
+      const fee = parseFloat(isSupabaseConfigured ? (user.monthlyFee || user.monthly_fee || 0) : (user.monthlyFee || 0));
+      const lastPaid = new Date(isSupabaseConfigured ? (user.lastPaymentDate || user.last_payment_date) : user.lastPaymentDate);
+      const expiry = new Date(isSupabaseConfigured ? (user.subscriptionExpiry || user.subscription_expiry) : user.subscriptionExpiry);
       
       if (expiry > now) monthlyRevenue += fee;
       else outstanding += fee;
       
       if (lastPaid.getFullYear() === now.getFullYear()) {
-        yearlyRevenue += parseFloat(user.total_paid || 0);
+        yearlyRevenue += parseFloat(isSupabaseConfigured ? (user.totalPaid || user.total_paid || 0) : (user.totalPaid || 0));
       }
     });
 
@@ -141,7 +245,7 @@ app.get("/api/stats", async (req, res) => {
 });
 
 app.get("/api/health", (req, res) => {
-  res.json({ status: "ok", using: "supabase", time: new Date().toISOString() });
+  res.json({ status: "ok", using: isSupabaseConfigured ? "supabase" : "local", time: new Date().toISOString() });
 });
 
 export default app;
