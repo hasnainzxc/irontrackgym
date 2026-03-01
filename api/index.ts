@@ -25,8 +25,14 @@ app.get("/api/debug", (req, res) => {
     SUPABASE_URL: SUPABASE_URL ? "set" : "not set",
     SUPABASE_ANON_KEY: SUPABASE_ANON_KEY ? "set" : "not set",
     isSupabaseConfigured,
-    supabase: supabase ? "initialized" : "null"
+    supabase: supabase ? "initialized" : "null",
+    time: new Date().toISOString()
   });
+});
+
+// Simple test endpoint
+app.get("/api/test", (req, res) => {
+  res.json({ test: "hello", time: new Date().toISOString() });
 });
 
 // Local file storage fallback
