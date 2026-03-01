@@ -10,8 +10,12 @@ app.use(express.json());
 const SUPABASE_URL = process.env.SUPABASE_URL || "";
 const SUPABASE_ANON_KEY = process.env.SUPABASE_ANON_KEY || "";
 
+console.log("SUPABASE_URL:", SUPABASE_URL ? "set" : "not set");
+console.log("SUPABASE_ANON_KEY:", SUPABASE_ANON_KEY ? "set" : "not set");
+
 // Check if Supabase is configured
 const isSupabaseConfigured = SUPABASE_URL && SUPABASE_ANON_KEY;
+console.log("isSupabaseConfigured:", isSupabaseConfigured);
 
 // Initialize Supabase client only if configured
 let supabase: any = null;
@@ -213,10 +217,19 @@ app.get("/api/stats", async (req, res) => {
   try {
     let users: any[] = [];
     
+    console.log("Stats - isSupabaseConfigured:", isSupabaseConfigured);
+    
     if (isSupabaseConfigured) {
       const { data, error } = await supabase.from("users").select("*");
-      if (error) throw error;
+      if (error) {
+        console.log("Supabase error:", error);
+        throw error;
+      }
       users = data || [];
+      console.log("Users from Supabase:", users.length);
+      if (users.length > 0) {
+        console.log("Sample user:", JSON.stringify(users[0]));
+      }
     } else {
       users = getUsersLocal();
     }
@@ -230,6 +243,8 @@ app.get("/api/stats", async (req, res) => {
       const lastPaid = new Date(isSupabaseConfigured ? (user.lastPaymentDate || user.last_payment_date) : user.lastPaymentDate);
       const expiry = new Date(isSupabaseConfigured ? (user.subscriptionExpiry || user.subscription_expiry) : user.subscriptionExpiry);
       
+      console.log("Processing user:", user.name, "fee:", fee, "expiry:", expiry, "now:", now, "isExpired:", expiry > now);
+      
       if (expiry > now) monthlyRevenue += fee;
       else outstanding += fee;
       
@@ -238,8 +253,10 @@ app.get("/api/stats", async (req, res) => {
       }
     });
 
+    console.log("Final stats:", { monthlyRevenue, yearlyRevenue, outstanding });
     res.json({ monthlyRevenue, yearlyRevenue, outstanding });
   } catch (error: any) {
+    console.log("Stats error:", error);
     res.status(500).json({ error: error.message });
   }
 });
