@@ -215,6 +215,10 @@ app.get("/api/search", async (req, res) => {
 // GET revenue stats
 app.get("/api/stats", async (req, res) => {
   try {
+    // Quick test
+    return res.json({ test: "hello", isSupabaseConfigured, time: new Date().toISOString() });
+    
+    /*
     let users: any[] = [];
     
     console.log("=== STATS ENDPOINT CALLED ===");
@@ -264,6 +268,7 @@ app.get("/api/stats", async (req, res) => {
 
     console.log("Final stats:", { monthlyRevenue, yearlyRevenue, outstanding });
     res.json({ monthlyRevenue, yearlyRevenue, outstanding });
+    */
   } catch (error: any) {
     console.log("Stats error:", error);
     res.status(500).json({ error: error.message });
