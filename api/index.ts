@@ -227,9 +227,12 @@ app.get("/api/search", async (req, res) => {
 // GET revenue stats
 app.get("/api/stats", async (req, res) => {
   res.setHeader('Cache-Control', 'no-cache, no-store, must-revalidate');
-  res.setHeader('Pragma', 'no-cache');
-  res.setHeader('Expires', '0');
   
+  // Hardcoded test response
+  return res.json({ test: "stats-working", monthlyRevenue: 9999, yearlyRevenue: 9999, outstanding: 9999 });
+  
+  // Rest of the code is commented out for testing
+  /*
   try {
     let users: any[] = [];
     
@@ -274,6 +277,7 @@ app.get("/api/stats", async (req, res) => {
     console.log("Stats error:", error);
     res.status(500).json({ error: error.message });
   }
+  */
 });
 
 app.get("/api/health", (req, res) => {
