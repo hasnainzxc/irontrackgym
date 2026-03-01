@@ -10,12 +10,8 @@ app.use(express.json());
 const SUPABASE_URL = process.env.SUPABASE_URL || "";
 const SUPABASE_ANON_KEY = process.env.SUPABASE_ANON_KEY || "";
 
-console.log("SUPABASE_URL:", SUPABASE_URL ? "set" : "not set");
-console.log("SUPABASE_ANON_KEY:", SUPABASE_ANON_KEY ? "set" : "not set");
-
 // Check if Supabase is configured
 const isSupabaseConfigured = SUPABASE_URL && SUPABASE_ANON_KEY;
-console.log("isSupabaseConfigured:", isSupabaseConfigured);
 
 // Initialize Supabase client only if configured
 let supabase: any = null;
@@ -215,68 +211,46 @@ app.get("/api/search", async (req, res) => {
 // GET revenue stats
 app.get("/api/stats", async (req, res) => {
   try {
-    // Quick test
-    return res.json({ test: "hello", isSupabaseConfigured, time: new Date().toISOString() });
-    
-    /*
     let users: any[] = [];
     
-    console.log("=== STATS ENDPOINT CALLED ===");
-    console.log("isSupabaseConfigured:", isSupabaseConfigured);
-    
-    if (isSupabaseConfigured) {
-      console.log("Fetching from Supabase...");
+    if (isSupabaseConfigured && supabase) {
       const { data, error } = await supabase.from("users").select("*");
-      console.log("Supabase response - data:", data?.length, "error:", error);
-      if (error) {
-        console.log("Supabase error:", JSON.stringify(error));
-        throw error;
-      }
+      if (error) throw error;
       users = data || [];
     } else {
-      console.log("Using local storage...");
       users = getUsersLocal();
     }
 
-    console.log("Total users:", users.length);
-    
     const now = new Date();
-    console.log("Current date:", now.toISOString());
     let monthlyRevenue = 0, yearlyRevenue = 0, outstanding = 0;
 
     users.forEach((user: any) => {
-      // Supabase uses camelCase field names
       const fee = parseFloat(user.monthlyFee || user.monthly_fee || 0);
       const lastPaid = new Date(user.lastPaymentDate || user.last_payment_date || "1970-01-01");
       const expiry = new Date(user.subscriptionExpiry || user.subscription_expiry || "1970-01-01");
       
-      console.log(`User: ${user.name}, fee: ${fee}, expiry: ${expiry.toISOString()}, lastPaid: ${lastPaid.toISOString()}`);
-      console.log(`  expiry > now: ${expiry > now}`);
-      
-      if (expiry > now) {
-        monthlyRevenue += fee;
-        console.log(`  Added ${fee} to monthlyRevenue`);
-      } else {
-        outstanding += fee;
-        console.log(`  Added ${fee} to outstanding`);
-      }
+      if (expiry > now) monthlyRevenue += fee;
+      else outstanding += fee;
       
       if (lastPaid.getFullYear() === now.getFullYear()) {
         yearlyRevenue += parseFloat(user.totalPaid || user.total_paid || 0);
       }
     });
 
-    console.log("Final stats:", { monthlyRevenue, yearlyRevenue, outstanding });
     res.json({ monthlyRevenue, yearlyRevenue, outstanding });
-    */
   } catch (error: any) {
-    console.log("Stats error:", error);
     res.status(500).json({ error: error.message });
   }
 });
 
 app.get("/api/health", (req, res) => {
-  res.json({ status: "ok", using: isSupabaseConfigured ? "supabase" : "local", time: new Date().toISOString() });
+  res.json({ 
+    status: "ok", 
+    using: (isSupabaseConfigured && supabase) ? "supabase" : "local", 
+    supabaseConfigured: isSupabaseConfigured,
+    supabaseClientReady: !!supabase,
+    time: new Date().toISOString() 
+  });
 });
 
 export default app;
