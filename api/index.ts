@@ -213,21 +213,32 @@ app.get("/api/stats", async (req, res) => {
   try {
     let users: any[] = [];
     
+    console.log("Stats - isSupabaseConfigured:", isSupabaseConfigured, "supabase:", !!supabase);
+    
     if (isSupabaseConfigured && supabase) {
       const { data, error } = await supabase.from("users").select("*");
-      if (error) throw error;
+      console.log("Supabase result - users:", data?.length, "error:", error);
+      if (error) {
+        console.log("Error fetching users:", error);
+        throw error;
+      }
       users = data || [];
     } else {
+      console.log("Using local storage");
       users = getUsersLocal();
     }
 
     const now = new Date();
+    console.log("Processing", users.length, "users, now:", now.toISOString());
+    
     let monthlyRevenue = 0, yearlyRevenue = 0, outstanding = 0;
 
     users.forEach((user: any) => {
       const fee = parseFloat(user.monthlyFee || user.monthly_fee || 0);
       const lastPaid = new Date(user.lastPaymentDate || user.last_payment_date || "1970-01-01");
       const expiry = new Date(user.subscriptionExpiry || user.subscription_expiry || "1970-01-01");
+      
+      console.log("User:", user.name, "fee:", fee, "expiry:", expiry.toISOString(), ">", now.toISOString(), "=", expiry > now);
       
       if (expiry > now) monthlyRevenue += fee;
       else outstanding += fee;
@@ -237,8 +248,10 @@ app.get("/api/stats", async (req, res) => {
       }
     });
 
+    console.log("Result:", { monthlyRevenue, yearlyRevenue, outstanding });
     res.json({ monthlyRevenue, yearlyRevenue, outstanding });
   } catch (error: any) {
+    console.log("Stats error:", error);
     res.status(500).json({ error: error.message });
   }
 });
