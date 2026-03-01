@@ -217,39 +217,48 @@ app.get("/api/stats", async (req, res) => {
   try {
     let users: any[] = [];
     
-    console.log("Stats - isSupabaseConfigured:", isSupabaseConfigured);
+    console.log("=== STATS ENDPOINT CALLED ===");
+    console.log("isSupabaseConfigured:", isSupabaseConfigured);
     
     if (isSupabaseConfigured) {
+      console.log("Fetching from Supabase...");
       const { data, error } = await supabase.from("users").select("*");
+      console.log("Supabase response - data:", data?.length, "error:", error);
       if (error) {
-        console.log("Supabase error:", error);
+        console.log("Supabase error:", JSON.stringify(error));
         throw error;
       }
       users = data || [];
-      console.log("Users from Supabase:", users.length);
-      if (users.length > 0) {
-        console.log("Sample user:", JSON.stringify(users[0]));
-      }
     } else {
+      console.log("Using local storage...");
       users = getUsersLocal();
     }
 
+    console.log("Total users:", users.length);
+    
     const now = new Date();
+    console.log("Current date:", now.toISOString());
     let monthlyRevenue = 0, yearlyRevenue = 0, outstanding = 0;
 
     users.forEach((user: any) => {
       // Supabase uses camelCase field names
-      const fee = parseFloat(isSupabaseConfigured ? (user.monthlyFee || user.monthly_fee || 0) : (user.monthlyFee || 0));
-      const lastPaid = new Date(isSupabaseConfigured ? (user.lastPaymentDate || user.last_payment_date) : user.lastPaymentDate);
-      const expiry = new Date(isSupabaseConfigured ? (user.subscriptionExpiry || user.subscription_expiry) : user.subscriptionExpiry);
+      const fee = parseFloat(user.monthlyFee || user.monthly_fee || 0);
+      const lastPaid = new Date(user.lastPaymentDate || user.last_payment_date || "1970-01-01");
+      const expiry = new Date(user.subscriptionExpiry || user.subscription_expiry || "1970-01-01");
       
-      console.log("Processing user:", user.name, "fee:", fee, "expiry:", expiry, "now:", now, "isExpired:", expiry > now);
+      console.log(`User: ${user.name}, fee: ${fee}, expiry: ${expiry.toISOString()}, lastPaid: ${lastPaid.toISOString()}`);
+      console.log(`  expiry > now: ${expiry > now}`);
       
-      if (expiry > now) monthlyRevenue += fee;
-      else outstanding += fee;
+      if (expiry > now) {
+        monthlyRevenue += fee;
+        console.log(`  Added ${fee} to monthlyRevenue`);
+      } else {
+        outstanding += fee;
+        console.log(`  Added ${fee} to outstanding`);
+      }
       
       if (lastPaid.getFullYear() === now.getFullYear()) {
-        yearlyRevenue += parseFloat(isSupabaseConfigured ? (user.totalPaid || user.total_paid || 0) : (user.totalPaid || 0));
+        yearlyRevenue += parseFloat(user.totalPaid || user.total_paid || 0);
       }
     });
 
