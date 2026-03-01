@@ -19,8 +19,8 @@ if (isSupabaseConfigured) {
   supabase = createClient(SUPABASE_URL, SUPABASE_ANON_KEY);
 }
 
-// Debug endpoint
-app.get("/api/debug", (req, res) => {
+// Debug endpoint - v2
+app.get("/api/debug-v2", (req, res) => {
   res.json({
     SUPABASE_URL: SUPABASE_URL ? "set" : "not set",
     SUPABASE_ANON_KEY: SUPABASE_ANON_KEY ? "set" : "not set",
