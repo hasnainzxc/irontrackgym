@@ -1,0 +1,87 @@
+name: Build Android APK
+
+on:
+  push:
+    branches:
+      - pwa-release
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+
+    steps:
+    - name: Checkout code
+      uses: actions/checkout@v3
+
+    - name: Set up JDK 17
+      uses: actions/setup-java@v3
+      with:
+        java-version: '17'
+        distribution: 'temurin'
+
+    - name: Set up Android SDK
+      uses: android-actions/setup-android@v2
+
+    - name: Install Bubblewrap
+      run: |
+        npm install -g @bubblewrap/cli
+
+    - name: Create Android project with Bubblewrap
+      run: |
+        cd dist
+        # Create twa-manifest.json if it doesn't exist
+        if [ ! -f twa-manifest.json ]; then
+          echo '{
+            "packageId": "com.irontrack.gym",
+            "host": "localhost",
+            "name": "IronTrack Gym",
+            "launcherName": "IronTrack",
+            "startUrl": "/",
+            "icon": "icon-512.png",
+            "themeColor": "#18181b",
+            "backgroundColor": "#f4f4f5",
+            "appVersionName": "1.0.0",
+            "appVersionCode": 1
+          }' > twa-manifest.json
+        fi
+        # Create keystore if it doesn't exist
+        if [ ! -f android.keystore ]; then
+          keytool -genkeypair -keystore android.keystore -keyalg RSA -keysize 2048 -validity 10000 -alias android -dname "CN=IronTrack Gym, OU=IronTrack, O=IronTrack, L=San Francisco, ST=California, C=US" -storepass android -keypass android
+        fi
+        # Set up Bubblewrap config
+        mkdir -p ~/.bubblewrap
+        echo '{"jdkPath": "/opt/hostedtoolcache/Java_Temurin-Hotspot_jdk/17.0.11-9/x64", "androidSdkPath": "/usr/local/lib/android/sdk"}' > ~/.bubblewrap/config.json
+        # Initialize and build
+        bubblewrap init --manifest=https://raw.githubusercontent.com/$(echo $GITHUB_REPOSITORY)/pwa-release/dist/manifest.json || bubblewrap init --manifest=./manifest.json
+        bubblewrap build
+
+    - name: Upload APK
+      uses: actions/upload-artifact@v3
+      with:
+        name: irontrack-gym-apk
+        path: dist/app-release-signed.apk
+
+    - name: Create Release
+      if: github.event_name == 'workflow_dispatch' || contains(github.ref, 'pwa-release')
+      uses: actions/create-release@v1
+      env:
+        GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      with:
+        tag_name: v${{ github.run_number }}
+        release_name: Release v${{ github.run_number }}
+        body: |
+          Android APK for IronTrack Gym PWA
+        draft: false
+        prerelease: false
+
+    - name: Upload Release Asset
+      if: github.event_name == 'workflow_dispatch' || contains(github.ref, 'pwa-release')
+      uses: actions/upload-release-asset@v1
+      env:
+        GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      with:
+        upload_url: ${{ steps.create_release.outputs.upload_url }}
+        asset_path: dist/app-release-signed.apk
+        asset_name: irontrack-gym.apk
+        asset_content_type: application/vnd.android.package-archive

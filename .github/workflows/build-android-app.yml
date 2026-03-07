@@ -1,0 +1,68 @@
+name: Build Android App
+
+on:
+  push:
+    branches:
+      - pwa-release
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+
+    steps:
+    - name: Checkout code
+      uses: actions/checkout@v3
+
+    - name: Set up JDK 17
+      uses: actions/setup-java@v3
+      with:
+        java-version: '17'
+        distribution: 'temurin'
+
+    - name: Set up Android SDK
+      uses: android-actions/setup-android@v2
+
+    - name: Copy PWA files to Android assets
+      run: |
+        cp -r dist/* android-app/app/src/main/assets/
+
+    - name: Build Android App
+      run: |
+        cd android-app
+        # Create gradlew script
+        echo '#!/bin/sh' > gradlew
+        echo 'GRADLE_OPTS="-Xmx2048m" exec gradle --no-daemon "$@"' >> gradlew
+        chmod +x gradlew
+        # Build the APK
+        ./gradlew assembleDebug
+
+    - name: Upload APK
+      uses: actions/upload-artifact@v3
+      with:
+        name: irontrack-gym-android-app
+        path: android-app/app/build/outputs/apk/debug/app-debug.apk
+
+    - name: Create Release
+      if: github.event_name == 'workflow_dispatch' || contains(github.ref, 'pwa-release')
+      uses: actions/create-release@v1
+      env:
+        GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      with:
+        tag_name: v${{ github.run_number }}
+        release_name: Release v${{ github.run_number }}
+        body: |
+          Android App for IronTrack Gym
+        draft: false
+        prerelease: false
+
+    - name: Upload Release Asset
+      if: github.event_name == 'workflow_dispatch' || contains(github.ref, 'pwa-release')
+      uses: actions/upload-release-asset@v1
+      env:
+        GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      with:
+        upload_url: ${{ steps.create_release.outputs.upload_url }}
+        asset_path: android-app/app/build/outputs/apk/debug/app-debug.apk
+        asset_name: irontrack-gym-android-app.apk
+        asset_content_type: application/vnd.android.package-archive
