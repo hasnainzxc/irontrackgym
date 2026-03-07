@@ -4,8 +4,8 @@ export interface User {
   phone: string;
   monthlyFee: number;
   admissionFee?: number;
-  lastPaymentDate: string;
-  subscriptionExpiry: string;
+  lastPaymentDate: string | null;
+  subscriptionExpiry: string | null;
   subscriptionDurationDays: number;
   status: 'paid' | 'unpaid';
   totalPaid: number;

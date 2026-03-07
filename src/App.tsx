@@ -32,11 +32,25 @@ function cn(...inputs: ClassValue[]) {
   return twMerge(clsx(inputs));
 }
 
+// Utility function to safely parse date strings
+function safeParseISO(dateString: string | null | undefined): Date {
+  if (!dateString) {
+    // Return a default date if dateString is null, undefined, or empty
+    return new Date(0); // Unix epoch as fallback
+  }
+  try {
+    return parseISO(dateString);
+  } catch (error) {
+    // If parsing fails, return a default date
+    return new Date(0);
+  }
+}
+
 // --- Components ---
 
-const ProgressBar = ({ expiryDate, durationDays }: { expiryDate: string, durationDays: number }) => {
+const ProgressBar = ({ expiryDate, durationDays }: { expiryDate: string | null | undefined, durationDays: number }) => {
   const now = new Date();
-  const expiry = parseISO(expiryDate);
+  const expiry = safeParseISO(expiryDate);
   const daysLeft = differenceInDays(expiry, now);
   
   const percentage = Math.max(0, Math.min(100, (daysLeft / (durationDays || 30)) * 100));
@@ -52,7 +66,7 @@ const ProgressBar = ({ expiryDate, durationDays }: { expiryDate: string, duratio
           "px-2 py-0.5 rounded-full",
           daysLeft > 0 ? "bg-emerald-100 text-emerald-700" : "bg-red-100 text-red-700"
         )}>
-          {daysLeft > 0 ? `${daysLeft} days left` : "Expired"}
+          {expiryDate ? (daysLeft > 0 ? `${daysLeft} days left` : "Expired") : "No expiry date"}
         </span>
         <span className="text-zinc-500">{Math.round(percentage)}%</span>
       </div>
@@ -156,30 +170,30 @@ const UserSearchView = () => {
                 <h3 className="text-xl font-bold text-zinc-900">{result.name}</h3>
                 <p className="text-zinc-500 text-sm">{result.phone}</p>
               </div>
-              <div className={cn(
-                "px-3 py-1 rounded-full text-xs font-bold uppercase tracking-wider",
-                isAfter(parseISO(result.subscriptionExpiry), new Date()) 
-                  ? "bg-emerald-100 text-emerald-700" 
-                  : "bg-red-100 text-red-700"
-              )}>
-                {isAfter(parseISO(result.subscriptionExpiry), new Date()) ? "Active" : "Expired"}
-              </div>
+            <div className={cn(
+              "px-3 py-1 rounded-full text-xs font-bold uppercase tracking-wider",
+              result.subscriptionExpiry && isAfter(safeParseISO(result.subscriptionExpiry), new Date()) 
+                ? "bg-emerald-100 text-emerald-700" 
+                : "bg-red-100 text-red-700"
+            )}>
+              {result.subscriptionExpiry && isAfter(safeParseISO(result.subscriptionExpiry), new Date()) ? "Active" : "Expired"}
+            </div>
             </div>
 
-            <div className="space-y-4">
-              <ProgressBar expiryDate={result.subscriptionExpiry} durationDays={result.subscriptionDurationDays} />
-              
-              <div className="grid grid-cols-2 gap-4 pt-4 border-t border-zinc-50">
-                <div>
-                  <p className="text-xs text-zinc-400 uppercase font-bold tracking-widest mb-1">Expiry Date</p>
-                  <p className="font-semibold text-zinc-800">{format(parseISO(result.subscriptionExpiry), 'MMM dd, yyyy')}</p>
-                </div>
-                <div>
-                  <p className="text-xs text-zinc-400 uppercase font-bold tracking-widest mb-1">Last Paid</p>
-                  <p className="font-semibold text-zinc-800">{format(parseISO(result.lastPaymentDate), 'MMM dd, yyyy')}</p>
-                </div>
-              </div>
+        <div className="space-y-4">
+          <ProgressBar expiryDate={result.subscriptionExpiry} durationDays={result.subscriptionDurationDays} />
+          
+          <div className="grid grid-cols-2 gap-4 pt-4 border-t border-zinc-50">
+            <div>
+              <p className="text-xs text-zinc-400 uppercase font-bold tracking-widest mb-1">Expiry Date</p>
+              <p className="font-semibold text-zinc-800">{result.subscriptionExpiry ? format(safeParseISO(result.subscriptionExpiry), 'MMM dd, yyyy') : 'Not set'}</p>
             </div>
+            <div>
+              <p className="text-xs text-zinc-400 uppercase font-bold tracking-widest mb-1">Last Paid</p>
+              <p className="font-semibold text-zinc-800">{result.lastPaymentDate ? format(safeParseISO(result.lastPaymentDate), 'MMM dd, yyyy') : 'Not set'}</p>
+            </div>
+          </div>
+        </div>
           </motion.div>
         )}
       </AnimatePresence>
@@ -249,7 +263,7 @@ const UserListView = ({ users, onEdit, onDelete }: { users: User[], onEdit: (u: 
   
   const filteredUsers = users.filter(u => {
     const now = new Date();
-    const expiry = parseISO(u.subscriptionExpiry);
+    const expiry = safeParseISO(u.subscriptionExpiry);
     const isActive = isAfter(expiry, now);
     const daysLeft = differenceInDays(expiry, now);
     
@@ -266,15 +280,15 @@ const UserListView = ({ users, onEdit, onDelete }: { users: User[], onEdit: (u: 
   });
 
   const expiringUsers = filteredUsers.filter(u => {
-    const expiry = parseISO(u.subscriptionExpiry);
+    const expiry = safeParseISO(u.subscriptionExpiry);
     const daysLeft = differenceInDays(expiry, new Date());
     return isAfter(expiry, new Date()) && daysLeft <= 5;
   });
 
-  const expiredUsers = filteredUsers.filter(u => !isAfter(parseISO(u.subscriptionExpiry), new Date()));
+  const expiredUsers = filteredUsers.filter(u => !isAfter(safeParseISO(u.subscriptionExpiry), new Date()));
   
   const activeUsers = filteredUsers.filter(u => {
-    const expiry = parseISO(u.subscriptionExpiry);
+    const expiry = safeParseISO(u.subscriptionExpiry);
     const daysLeft = differenceInDays(expiry, new Date());
     return isAfter(expiry, new Date()) && daysLeft > 5;
   });
@@ -464,8 +478,7 @@ const AddUserView = ({ onSave, initialData }: { onSave: (u: Partial<User>) => vo
     phone: initialData?.phone || '',
     monthlyFee: initialData?.monthlyFee || 1000,
     admissionFee: initialData?.admissionFee || (initialData ? 0 : 500),
-    lastPaymentDate: initialData?.lastPaymentDate ? format(parseISO(initialData.lastPaymentDate), 'yyyy-MM-dd') : format(new Date(), 'yyyy-MM-dd'),
-    subscriptionDurationDays: initialData?.subscriptionDurationDays || 30,
+    lastPaymentDate: initialData?.lastPaymentDate ? format(safeParseISO(initialData.lastPaymentDate), 'yyyy-MM-dd') : format(new Date(), 'yyyy-MM-dd'),
   });
 
   const isNewUser = !initialData;
@@ -473,14 +486,15 @@ const AddUserView = ({ onSave, initialData }: { onSave: (u: Partial<User>) => vo
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     const duration = Number(formData.subscriptionDurationDays);
-    const expiry = addDays(parseISO(formData.lastPaymentDate), duration);
+    const paymentDate = safeParseISO(formData.lastPaymentDate);
+    const expiry = addDays(paymentDate, duration);
     onSave({
       ...formData,
       monthlyFee: Number(formData.monthlyFee),
       admissionFee: Number(formData.admissionFee),
       subscriptionDurationDays: duration,
       subscriptionExpiry: expiry.toISOString(),
-      lastPaymentDate: parseISO(formData.lastPaymentDate).toISOString(),
+      lastPaymentDate: paymentDate.toISOString(),
       totalPaid: (initialData ? Number(initialData.totalPaid) : 0) + Number(formData.monthlyFee) + Number(formData.admissionFee),
     });
   };
