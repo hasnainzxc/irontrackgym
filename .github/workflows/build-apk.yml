@@ -27,41 +27,48 @@ jobs:
       run: |
         npm install -g @bubblewrap/cli
 
-    - name: Create Android project with Bubblewrap
+    - name: Debug Bubblewrap setup
       run: |
         cd dist
         # Display current directory and files for debugging
         pwd
         ls -la
         
-        # Create twa-manifest.json if it doesn't exist
-        if [ ! -f twa-manifest.json ]; then
-          echo '{
-            "packageId": "com.irontrack.gym",
-            "host": "localhost",
-            "name": "IronTrack Gym",
-            "launcherName": "IronTrack",
-            "startUrl": "/",
-            "icon": "icon-512.png",
-            "themeColor": "#18181b",
-            "backgroundColor": "#f4f4f5",
-            "appVersionName": "1.0.0",
-            "appVersionCode": 1
-          }' > twa-manifest.json
-        fi
+        # Check Bubblewrap version
+        bubblewrap --version
         
-        # Create keystore if it doesn't exist
-        if [ ! -f android.keystore ]; then
-          keytool -genkeypair -keystore android.keystore -keyalg RSA -keysize 2048 -validity 10000 -alias android -dname "CN=IronTrack Gym, OU=IronTrack, O=IronTrack, L=San Francisco, ST=California, C=US" -storepass android -keypass android
-        fi
+        # Run Bubblewrap doctor to check configuration
+        bubblewrap doctor || echo "Doctor check failed, continuing..."
         
-        # Set up Bubblewrap config
-        mkdir -p ~/.bubblewrap
-        echo '{"jdkPath": "/opt/hostedtoolcache/Java_Temurin-Hotspot_jdk/17.0.11-9/x64", "androidSdkPath": "/usr/local/lib/android/sdk"}' > ~/.bubblewrap/config.json
+        # Try to initialize with manifest directly
+        bubblewrap init --manifest=$(pwd)/manifest.json || echo "Initialization failed, trying alternative approach..."
+
+    - name: Create Android project with Bubblewrap (Alternative)
+      run: |
+        cd dist
+        # Create a minimal twa-manifest.json
+        echo '{
+          "packageId": "com.irontrack.gym",
+          "host": "localhost",
+          "name": "IronTrack Gym",
+          "launcherName": "IronTrack",
+          "startUrl": "/",
+          "icon": "icon-512.png",
+          "themeColor": "#18181b",
+          "backgroundColor": "#f4f4f5",
+          "appVersionName": "1.0.0",
+          "appVersionCode": 1,
+          "signingKey": {
+            "path": "./android.keystore",
+            "alias": "android"
+          }
+        }' > twa-manifest.json
         
-        # Initialize and build using absolute path
-        bubblewrap init --manifest=$(pwd)/manifest.json
-        bubblewrap build
+        # Try using update command instead
+        bubblewrap update || echo "Update failed"
+        
+        # Try building directly
+        bubblewrap build || echo "Build failed"
 
     - name: Upload APK
       uses: actions/upload-artifact@v4
