@@ -20,13 +20,17 @@ import {
   Trophy,
   Activity,
   Zap,
-  KeyRound
+  KeyRound,
+  Wifi,
+  WifiOff
 } from 'lucide-react';
 import { format, differenceInDays, isAfter, parseISO, addMonths, addDays } from 'date-fns';
 import { clsx, type ClassValue } from 'clsx';
 import { twMerge } from 'tailwind-merge';
 import { User, Stats } from './types';
 import { api } from './services/api';
+import { offlineStorage } from './services/offline-storage';
+import { syncService } from './services/sync-service';
 
 function cn(...inputs: ClassValue[]) {
   return twMerge(clsx(inputs));
@@ -802,11 +806,64 @@ export default function App() {
   const [stats, setStats] = useState<Stats | null>(null);
   const [editingUser, setEditingUser] = useState<User | null>(null);
   const [toast, setToast] = useState<{ message: string, type: 'success' | 'error' } | null>(null);
+  const [isOnline, setIsOnline] = useState(navigator.onLine);
+  const [syncStatus, setSyncStatus] = useState<{
+    isOnline: boolean;
+    lastSyncTime?: string;
+    pendingOperations: number;
+  } | null>(null);
+  const [isLoading, setIsLoading] = useState(true);
 
   const showToast = (message: string, type: 'success' | 'error' = 'success') => {
     setToast({ message, type });
     setTimeout(() => setToast(null), 3000);
   };
+
+  // Initialize offline storage
+  useEffect(() => {
+    const initOfflineStorage = async () => {
+      try {
+        await offlineStorage.init();
+        console.log('Offline storage initialized');
+        setIsLoading(false);
+      } catch (error) {
+        console.error('Error initializing offline storage:', error);
+        showToast('Error initializing offline storage', 'error');
+        setIsLoading(false);
+      }
+    };
+
+    initOfflineStorage();
+  }, []);
+
+  // Update online status
+  useEffect(() => {
+    const handleOnline = () => setIsOnline(true);
+    const handleOffline = () => setIsOnline(false);
+
+    window.addEventListener('online', handleOnline);
+    window.addEventListener('offline', handleOffline);
+
+    return () => {
+      window.removeEventListener('online', handleOnline);
+      window.removeEventListener('offline', handleOffline);
+    };
+  }, []);
+
+  // Update sync status periodically
+  useEffect(() => {
+    const updateSyncStatus = async () => {
+      if (isAuthenticated) {
+        const status = await syncService.getSyncStatus();
+        setSyncStatus(status);
+      }
+    };
+
+    updateSyncStatus();
+    const interval = setInterval(updateSyncStatus, 10000); // Update every 10 seconds
+
+    return () => clearInterval(interval);
+  }, [isAuthenticated]);
 
   useEffect(() => {
     localStorage.setItem('isAdmin', isAdmin.toString());
@@ -881,8 +938,34 @@ export default function App() {
     setActiveTab('add');
   };
 
+  if (isLoading) {
+    return (
+      <div className="min-h-screen bg-zinc-50 flex items-center justify-center">
+        <div className="text-center">
+          <Dumbbell className="w-12 h-12 text-zinc-900 mx-auto animate-spin" />
+          <p className="mt-4 text-zinc-600">Initializing offline storage...</p>
+        </div>
+      </div>
+    );
+  }
+
   return (
     <div className="min-h-screen bg-zinc-50 font-sans text-zinc-900 pb-20">
+      {/* Connection status indicator */}
+      <div className="fixed top-4 right-4 z-[90] flex items-center gap-2 bg-white px-3 py-2 rounded-full shadow-md text-xs font-medium">
+        {isOnline ? (
+          <Wifi className="w-4 h-4 text-emerald-600" />
+        ) : (
+          <WifiOff className="w-4 h-4 text-amber-600" />
+        )}
+        <span>{isOnline ? 'Online' : 'Offline'}</span>
+        {syncStatus && syncStatus.pendingOperations > 0 && (
+          <span className="bg-amber-100 text-amber-800 px-2 py-1 rounded-full text-xs">
+            {syncStatus.pendingOperations} pending
+          </span>
+        )}
+      </div>
+      
       <AnimatePresence>
         {toast && (
           <motion.div
