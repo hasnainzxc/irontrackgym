@@ -30,6 +30,10 @@ jobs:
     - name: Create Android project with Bubblewrap
       run: |
         cd dist
+        # Display current directory and files for debugging
+        pwd
+        ls -la
+        
         # Create twa-manifest.json if it doesn't exist
         if [ ! -f twa-manifest.json ]; then
           echo '{
@@ -45,15 +49,18 @@ jobs:
             "appVersionCode": 1
           }' > twa-manifest.json
         fi
+        
         # Create keystore if it doesn't exist
         if [ ! -f android.keystore ]; then
           keytool -genkeypair -keystore android.keystore -keyalg RSA -keysize 2048 -validity 10000 -alias android -dname "CN=IronTrack Gym, OU=IronTrack, O=IronTrack, L=San Francisco, ST=California, C=US" -storepass android -keypass android
         fi
+        
         # Set up Bubblewrap config
         mkdir -p ~/.bubblewrap
         echo '{"jdkPath": "/opt/hostedtoolcache/Java_Temurin-Hotspot_jdk/17.0.11-9/x64", "androidSdkPath": "/usr/local/lib/android/sdk"}' > ~/.bubblewrap/config.json
-        # Initialize and build
-        bubblewrap init --manifest=./manifest.json
+        
+        # Initialize and build using absolute path
+        bubblewrap init --manifest=$(pwd)/manifest.json
         bubblewrap build
 
     - name: Upload APK
