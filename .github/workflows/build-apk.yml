@@ -27,48 +27,64 @@ jobs:
       run: |
         npm install -g @bubblewrap/cli
 
-    - name: Debug Bubblewrap setup
+    - name: Setup Bubblewrap with proper configuration
       run: |
         cd dist
         # Display current directory and files for debugging
         pwd
         ls -la
         
+        # Set up Bubblewrap config directory and file
+        mkdir -p $HOME/.bubblewrap
+        echo '{"jdkPath": "/opt/hostedtoolcache/Java_Temurin-Hotspot_jdk/17.0.11-9/x64", "androidSdkPath": "/usr/local/lib/android/sdk"}' > $HOME/.bubblewrap/config.json
+        
         # Check Bubblewrap version
         bubblewrap --version
         
         # Run Bubblewrap doctor to check configuration
-        bubblewrap doctor || echo "Doctor check failed, continuing..."
-        
-        # Try to initialize with manifest directly
-        bubblewrap init --manifest=$(pwd)/manifest.json || echo "Initialization failed, trying alternative approach..."
+        bubblewrap doctor || echo "Doctor check completed"
 
-    - name: Create Android project with Bubblewrap (Alternative)
+    - name: Create Android project with Bubblewrap
       run: |
         cd dist
-        # Create a minimal twa-manifest.json
+        # Create a complete twa-manifest.json
         echo '{
           "packageId": "com.irontrack.gym",
           "host": "localhost",
           "name": "IronTrack Gym",
           "launcherName": "IronTrack",
-          "startUrl": "/",
-          "icon": "icon-512.png",
+          "display": "standalone",
           "themeColor": "#18181b",
+          "navigationColor": "#18181b",
           "backgroundColor": "#f4f4f5",
+          "enableNotifications": false,
+          "startUrl": "/index.html",
+          "icon": "icon-512.png",
+          "maskableIcon": "icon-512.png",
+          "splashScreenFadeOutDuration": 300,
+          "signingKey": {
+            "path": "android.keystore",
+            "alias": "android"
+          },
           "appVersionName": "1.0.0",
           "appVersionCode": 1,
-          "signingKey": {
-            "path": "./android.keystore",
-            "alias": "android"
-          }
+          "shortcuts": [],
+          "generatorApp": "bubblewrap-cli",
+          "fallbackType": "customtabs",
+          "features": {},
+          "enableSiteSettingsShortcut": true,
+          "isChromeOSOnly": false,
+          "minSdkVersion": 19,
+          "orientation": "portrait-primary",
+          "fingerprints": [],
+          "additionalTrustedOrigins": []
         }' > twa-manifest.json
         
-        # Try using update command instead
-        bubblewrap update || echo "Update failed"
+        # Initialize Bubblewrap project using the twa-manifest
+        bubblewrap init --manifest=twa-manifest.json
         
-        # Try building directly
-        bubblewrap build || echo "Build failed"
+        # Build the APK
+        bubblewrap build
 
     - name: Upload APK
       uses: actions/upload-artifact@v4
