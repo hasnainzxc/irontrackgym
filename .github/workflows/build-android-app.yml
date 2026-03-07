@@ -30,9 +30,7 @@ jobs:
     - name: Build Android App
       run: |
         cd android-app
-        # Create gradlew script
-        echo '#!/bin/sh' > gradlew
-        echo 'GRADLE_OPTS="-Xmx2048m" exec gradle --no-daemon "$@"' >> gradlew
+        # Use the proper gradlew script
         chmod +x gradlew
         # Build the APK
         ./gradlew assembleDebug
