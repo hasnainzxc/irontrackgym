@@ -23,17 +23,40 @@ jobs:
     - name: Set up Android SDK
       uses: android-actions/setup-android@v3
 
-    - name: Copy PWA files to Android assets
+    - name: Prepare PWA files for Android assets
       run: |
-        cp -r dist/* android-app/app/src/main/assets/
+        # Check if dist directory exists and copy files if needed
+        if [ -d "dist" ]; then
+          echo "Copying PWA files from dist directory"
+          cp -r dist/* android-app/app/src/main/assets/
+        else
+          echo "PWA files already in assets directory"
+        fi
+
+    - name: Debug Android app structure
+      run: |
+        cd android-app
+        echo "Current directory: $(pwd)"
+        echo "Listing app directory:"
+        ls -la app/
+        echo "Listing app/src directory:"
+        ls -la app/src/
+        echo "Listing app/src/main directory:"
+        ls -la app/src/main/
+        echo "Listing app/src/main/assets directory:"
+        ls -la app/src/main/assets/
+        echo "Listing app/src/main/java directory:"
+        ls -la app/src/main/java/
+        echo "Listing app/src/main/java/com/irontrack/gym directory:"
+        ls -la app/src/main/java/com/irontrack/gym/
 
     - name: Build Android App
       run: |
         cd android-app
         # Use the proper gradlew script
         chmod +x gradlew
-        # Build the APK
-        ./gradlew assembleDebug
+        # Build the APK with verbose output
+        ./gradlew assembleDebug --info --stacktrace
 
     - name: Upload APK
       uses: actions/upload-artifact@v4
