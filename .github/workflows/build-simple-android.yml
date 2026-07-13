@@ -1,0 +1,109 @@
+name: Build Simple Android App
+
+on:
+  push:
+    branches:
+      - pwa-release
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+
+    steps:
+    - name: Checkout code
+      uses: actions/checkout@v4
+
+    - name: Set up JDK 17
+      uses: actions/setup-java@v4
+      with:
+        java-version: '17'
+        distribution: 'temurin'
+
+    - name: Set up Android SDK
+      uses: android-actions/setup-android@v3
+
+    - name: Install Android SDK packages
+      run: |
+        echo "Installing required Android SDK packages..."
+        sdkmanager "platform-tools" "platforms;android-33" "build-tools;33.0.2"
+        echo "Installed packages:"
+        sdkmanager --list_installed
+
+    - name: Prepare simple Android app
+      run: |
+        # Create simple Android app structure
+        mkdir -p simple-android-app/src/main/{java/com/irontrack/gym,res,assets}
+        
+        # Copy AndroidManifest.xml
+        cp simple-android-app/src/main/AndroidManifest.xml simple-android-app/src/main/AndroidManifest.xml
+        
+        # Copy MainActivity.java
+        cp simple-android-app/src/main/java/com/irontrack/gym/MainActivity.java simple-android-app/src/main/java/com/irontrack/gym/MainActivity.java
+        
+        # Copy PWA assets
+        cp -r pwa-dist/* simple-android-app/src/main/assets/
+        
+        # Display structure
+        echo "Simple Android app structure:"
+        find simple-android-app -type f | head -20
+
+    - name: Build Simple Android App
+      run: |
+        # Create necessary directories
+        mkdir -p simple-android-app/bin
+        mkdir -p simple-android-app/libs
+        
+        # Compile Java code
+        javac -source 1.8 -target 1.8 \
+          -bootclasspath $ANDROID_HOME/platforms/android-33/android.jar \
+          -classpath $ANDROID_HOME/platforms/android-33/android.jar \
+          -d simple-android-app/bin \
+          simple-android-app/src/main/java/com/irontrack/gym/MainActivity.java
+        
+        # Create classes.dex
+        $ANDROID_HOME/build-tools/33.0.2/dx \
+          --dex \
+          --output=simple-android-app/bin/classes.dex \
+          simple-android-app/bin
+        
+        # Create unsigned APK
+        $ANDROID_HOME/build-tools/33.0.2/aapt package \
+          -f \
+          -M simple-android-app/src/main/AndroidManifest.xml \
+          -S simple-android-app/src/main/res \
+          -A simple-android-app/src/main/assets \
+          -I $ANDROID_HOME/platforms/android-33/android.jar \
+          -F simple-android-app/bin/app-unsigned.apk \
+          simple-android-app/bin
+        
+        # Sign the APK
+        $ANDROID_HOME/build-tools/33.0.2/apksigner sign \
+          --key-pass pass:android \
+          --ks-pass pass:android \
+          --ks dist/android.keystore \
+          --out simple-android-app/bin/app-debug.apk \
+          simple-android-app/bin/app-unsigned.apk
+        
+        echo "APK built successfully: simple-android-app/bin/app-debug.apk"
+        
+        # List output files
+        ls -la simple-android-app/bin/
+
+    - name: Upload APK
+      uses: actions/upload-artifact@v4
+      with:
+        name: irontrack-gym-simple-android-app
+        path: simple-android-app/bin/app-debug.apk
+
+    - name: Create Release
+      if: github.event_name == 'workflow_dispatch' || contains(github.ref, 'pwa-release')
+      uses: ncipollo/release-action@v1
+      with:
+        tag: v${{ github.run_number }}
+        name: Release v${{ github.run_number }}
+        body: |
+          Simple Android App for IronTrack Gym
+        draft: false
+        prerelease: false
+        artifacts: simple-android-app/bin/app-debug.apk

@@ -1,0 +1,92 @@
+name: Build Android App
+
+on:
+  push:
+    branches:
+      - pwa-release
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+
+    steps:
+    - name: Checkout code
+      uses: actions/checkout@v4
+
+    - name: Set up JDK 17
+      uses: actions/setup-java@v4
+      with:
+        java-version: '17'
+        distribution: 'temurin'
+
+    - name: Set up Android SDK
+      uses: android-actions/setup-android@v3
+
+    - name: Prepare PWA files for Android assets
+      run: |
+        # Check if dist directory exists and copy files if needed
+        if [ -d "dist" ]; then
+          echo "Copying PWA files from dist directory"
+          cp -r dist/* android-app/app/src/main/assets/
+        else
+          echo "PWA files already in assets directory"
+        fi
+
+    - name: Debug Android app structure
+      run: |
+        cd android-app
+        echo "Current directory: $(pwd)"
+        echo "Listing app directory:"
+        ls -la app/
+        echo "Listing app/src directory:"
+        ls -la app/src/
+        echo "Listing app/src/main directory:"
+        ls -la app/src/main/
+        echo "Listing app/src/main/assets directory:"
+        ls -la app/src/main/assets/
+        echo "Listing app/src/main/java directory:"
+        ls -la app/src/main/java/
+        echo "Listing app/src/main/java/com/irontrack/gym directory:"
+        ls -la app/src/main/java/com/irontrack/gym/
+
+    - name: Build Android App with Gradle
+      run: |
+        cd android-app
+        # Make sure gradlew is executable
+        chmod +x gradlew
+        
+        # Build the APK with Gradle
+        ./gradlew assembleDebug --stacktrace
+        
+    - name: Verify APK build
+      run: |
+        cd android-app
+        # Check if APK was built successfully
+        if [ -f "app/build/outputs/apk/debug/app-debug.apk" ]; then
+          echo "APK built successfully!"
+          ls -la app/build/outputs/apk/debug/
+        else
+          echo "APK build failed!"
+          find . -name "*.apk" -type f
+          exit 1
+        fi
+
+    - name: Upload APK
+      uses: actions/upload-artifact@v4
+      with:
+        name: irontrack-gym-android-app
+        path: android-app/app/build/outputs/apk/debug/app-debug.apk
+
+    - name: Create Release
+      if: github.event_name == 'workflow_dispatch' || contains(github.ref, 'pwa-release')
+      uses: ncipollo/release-action@v1
+      with:
+        tag: v${{ github.run_number }}
+        name: Release v${{ github.run_number }}
+        body: |
+          Android App for IronTrack Gym
+        draft: false
+        prerelease: false
+        artifacts: android-app/app/build/outputs/apk/debug/app-debug.apk
+      continue-on-error: true

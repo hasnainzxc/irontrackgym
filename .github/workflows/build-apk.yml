@@ -1,0 +1,105 @@
+name: Build Android APK
+
+on:
+  push:
+    branches:
+      - pwa-release
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+
+    steps:
+    - name: Checkout code
+      uses: actions/checkout@v4
+
+    - name: Set up JDK 17
+      uses: actions/setup-java@v4
+      with:
+        java-version: '17'
+        distribution: 'temurin'
+
+    - name: Set up Android SDK
+      uses: android-actions/setup-android@v3
+
+    - name: Install Bubblewrap
+      run: |
+        npm install -g @bubblewrap/cli
+
+    - name: Setup Bubblewrap with proper configuration
+      run: |
+        cd dist
+        # Display current directory and files for debugging
+        pwd
+        ls -la
+        
+        # Set up Bubblewrap config directory and file
+        mkdir -p $HOME/.bubblewrap
+        echo '{"jdkPath": "/opt/hostedtoolcache/Java_Temurin-Hotspot_jdk/17.0.11-9/x64", "androidSdkPath": "/usr/local/lib/android/sdk"}' > $HOME/.bubblewrap/config.json
+        
+        # Check Bubblewrap version
+        bubblewrap --version
+        
+        # Run Bubblewrap doctor to check configuration
+        bubblewrap doctor || echo "Doctor check completed"
+
+    - name: Create Android project with Bubblewrap
+      run: |
+        cd dist
+        # Create a complete twa-manifest.json
+        echo '{
+          "packageId": "com.irontrack.gym",
+          "host": "localhost",
+          "name": "IronTrack Gym",
+          "launcherName": "IronTrack",
+          "display": "standalone",
+          "themeColor": "#18181b",
+          "navigationColor": "#18181b",
+          "backgroundColor": "#f4f4f5",
+          "enableNotifications": false,
+          "startUrl": "/index.html",
+          "icon": "icon-512.png",
+          "maskableIcon": "icon-512.png",
+          "splashScreenFadeOutDuration": 300,
+          "signingKey": {
+            "path": "android.keystore",
+            "alias": "android"
+          },
+          "appVersionName": "1.0.0",
+          "appVersionCode": 1,
+          "shortcuts": [],
+          "generatorApp": "bubblewrap-cli",
+          "fallbackType": "customtabs",
+          "features": {},
+          "enableSiteSettingsShortcut": true,
+          "isChromeOSOnly": false,
+          "minSdkVersion": 19,
+          "orientation": "portrait-primary",
+          "fingerprints": [],
+          "additionalTrustedOrigins": []
+        }' > twa-manifest.json
+        
+        # Initialize Bubblewrap project using the twa-manifest
+        bubblewrap init --manifest=twa-manifest.json
+        
+        # Build the APK
+        bubblewrap build
+
+    - name: Upload APK
+      uses: actions/upload-artifact@v4
+      with:
+        name: irontrack-gym-apk
+        path: dist/app-release-signed.apk
+
+    - name: Create Release
+      if: github.event_name == 'workflow_dispatch' || contains(github.ref, 'pwa-release')
+      uses: ncipollo/release-action@v1
+      with:
+        tag: v${{ github.run_number }}
+        name: Release v${{ github.run_number }}
+        body: |
+          Android APK for IronTrack Gym PWA
+        draft: false
+        prerelease: false
+        artifacts: dist/app-release-signed.apk
