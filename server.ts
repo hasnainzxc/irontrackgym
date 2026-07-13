@@ -95,6 +95,19 @@ const getAdminConfig = () => {
   return (configs && configs.length > 0) ? configs[0] : { username: "admin", password: "password123", resetCode: "GYM1234" };
 };
 
+const getAllAdminConfigs = () => {
+  if (!fs.existsSync(ADMIN_FILE)) {
+    return [{
+      username: process.env.ADMIN_USERNAME || "admin",
+      password: process.env.ADMIN_PASSWORD || "password123",
+      resetCode: process.env.RESET_CODE || "GYM1234"
+    }];
+  }
+  const content = fs.readFileSync(ADMIN_FILE, 'utf-8');
+  const configs = parseMD(content);
+  return configs.length > 0 ? configs : [{ username: "admin", password: "password123", resetCode: "GYM1234" }];
+};
+
 const saveAdminConfig = (config: any) => {
   fs.writeFileSync(ADMIN_FILE, stringifyMD(config));
 };
@@ -196,12 +209,14 @@ const deleteUserFile = (id: string) => {
 // API Routes
 app.post("/api/login", (req, res) => {
   const { username, password } = req.body;
-  const config = getAdminConfig();
-  
-  const adminUser = config.username.trim();
-  const adminPass = config.password.trim();
+  const configs = getAllAdminConfigs();
 
-  if (username === adminUser && password === adminPass) {
+  const match = configs.find(c =>
+    c.username.trim() === username.trim() &&
+    c.password.trim() === password.trim()
+  );
+
+  if (match) {
     res.json({ success: true, token: "fake-jwt-token" });
   } else {
     res.status(401).json({ error: "Invalid credentials" });
@@ -248,22 +263,53 @@ app.get("/api/health", (req, res) => {
 
 app.get("/api/users", async (req, res) => {
   if (isSupabaseConfigured && supabase) {
-    const { data, error } = await supabase.from("users").select("*").order("created_at", { ascending: false });
-    if (error) throw error;
-    res.json(data || []);
-  } else {
-    res.json(getUsers());
+    try {
+      const { data, error } = await supabase.from("users").select("*").order("created_at", { ascending: false });
+      if (error) throw error;
+      return res.json(data || []);
+    } catch (e) {
+      console.warn("Supabase unavailable for GET /api/users, falling back to file system");
+    }
   }
+  res.json(getUsers());
 });
 
-app.post("/api/users", (req, res) => {
-  const newUser = {
-    id: Date.now().toString(),
-    ...req.body,
-    createdAt: new Date().toISOString(),
-  };
-  saveUser(newUser);
-  res.status(201).json(newUser);
+app.post("/api/users", async (req, res) => {
+  try {
+    if (isSupabaseConfigured && supabase) {
+      try {
+        // Save to Supabase
+        const { data, error } = await supabase
+          .from("users")
+          .insert([{
+            id: Date.now().toString(),
+            ...req.body,
+            created_at: new Date().toISOString(),
+          }])
+          .select();
+
+        if (error) throw error;
+
+        // Also save to file system as backup
+        saveUser(data[0]);
+        return res.status(201).json(data[0]);
+      } catch (e) {
+        console.warn("Supabase unavailable for POST /api/users, falling back to file system");
+      }
+    }
+
+    // File system (fallback for Supabase unavailable or not configured)
+    const newUser = {
+      id: Date.now().toString(),
+      ...req.body,
+      createdAt: new Date().toISOString(),
+    };
+    saveUser(newUser);
+    res.status(201).json(newUser);
+  } catch (error: any) {
+    console.error("Error creating user:", error);
+    res.status(500).json({ error: error.message });
+  }
 });
 
 app.put("/api/users/:id", (req, res) => {
@@ -303,9 +349,14 @@ app.get("/api/stats", async (req, res) => {
   let users: any[] = [];
   
   if (isSupabaseConfigured && supabase) {
-    const { data, error } = await supabase.from("users").select("*");
-    if (error) throw error;
-    users = data || [];
+    try {
+      const { data, error } = await supabase.from("users").select("*");
+      if (error) throw error;
+      users = data || [];
+    } catch (e) {
+      console.warn("Supabase unavailable for GET /api/stats, falling back to file system");
+      users = getUsers();
+    }
   } else {
     users = getUsers();
   }

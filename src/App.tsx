@@ -61,7 +61,7 @@ const ProgressBar = ({ expiryDate, durationDays }: { expiryDate: string | null |
   
   let colorClass = "bg-emerald-500";
   if (daysLeft <= 3) colorClass = "bg-red-500";
-  else if (daysLeft <= 7) colorClass = "bg-amber-500";
+  else if (daysLeft <= 10) colorClass = "bg-amber-500";
 
   return (
     <div className="w-full">
@@ -279,14 +279,14 @@ const UserListView = ({ users, onEdit, onDelete }: { users: User[], onEdit: (u: 
 
     if (filter === 'paid') return isActive;
     if (filter === 'unpaid') return !isActive;
-    if (filter === 'expiring') return isActive && daysLeft <= 5;
+    if (filter === 'expiring') return isActive && daysLeft <= 10;
     return true;
   });
 
   const expiringUsers = filteredUsers.filter(u => {
     const expiry = safeParseISO(u.subscriptionExpiry);
     const daysLeft = differenceInDays(expiry, new Date());
-    return isAfter(expiry, new Date()) && daysLeft <= 5;
+    return isAfter(expiry, new Date()) && daysLeft <= 10;
   });
 
   const expiredUsers = filteredUsers.filter(u => !isAfter(safeParseISO(u.subscriptionExpiry), new Date()));
@@ -294,7 +294,7 @@ const UserListView = ({ users, onEdit, onDelete }: { users: User[], onEdit: (u: 
   const activeUsers = filteredUsers.filter(u => {
     const expiry = safeParseISO(u.subscriptionExpiry);
     const daysLeft = differenceInDays(expiry, new Date());
-    return isAfter(expiry, new Date()) && daysLeft > 5;
+    return isAfter(expiry, new Date()) && daysLeft > 10;
   });
 
   const renderUserList = (list: User[], title: string, icon: ReactElement) => {
@@ -483,24 +483,32 @@ const AddUserView = ({ onSave, initialData }: { onSave: (u: Partial<User>) => vo
     monthlyFee: initialData?.monthlyFee || 1000,
     admissionFee: initialData?.admissionFee || (initialData ? 0 : 500),
     lastPaymentDate: initialData?.lastPaymentDate ? format(safeParseISO(initialData.lastPaymentDate), 'yyyy-MM-dd') : format(new Date(), 'yyyy-MM-dd'),
+    subscriptionDurationDays: initialData?.subscriptionDurationDays || 30,
   });
+  const [saving, setSaving] = useState(false);
 
   const isNewUser = !initialData;
 
-  const handleSubmit = (e: React.FormEvent) => {
+  const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    const duration = Number(formData.subscriptionDurationDays);
-    const paymentDate = safeParseISO(formData.lastPaymentDate);
-    const expiry = addDays(paymentDate, duration);
-    onSave({
-      ...formData,
-      monthlyFee: Number(formData.monthlyFee),
-      admissionFee: Number(formData.admissionFee),
-      subscriptionDurationDays: duration,
-      subscriptionExpiry: expiry.toISOString(),
-      lastPaymentDate: paymentDate.toISOString(),
-      totalPaid: (initialData ? Number(initialData.totalPaid) : 0) + Number(formData.monthlyFee) + Number(formData.admissionFee),
-    });
+    if (saving) return;
+    setSaving(true);
+    try {
+      const duration = Number(formData.subscriptionDurationDays);
+      const paymentDate = safeParseISO(formData.lastPaymentDate);
+      const expiry = addDays(paymentDate, duration);
+      await onSave({
+        ...formData,
+        monthlyFee: Number(formData.monthlyFee),
+        admissionFee: Number(formData.admissionFee),
+        subscriptionDurationDays: duration,
+        subscriptionExpiry: expiry.toISOString(),
+        lastPaymentDate: paymentDate.toISOString(),
+        totalPaid: (initialData ? Number(initialData.totalPaid) : 0) + Number(formData.monthlyFee) + Number(formData.admissionFee),
+      });
+    } finally {
+      setSaving(false);
+    }
   };
 
   return (
@@ -576,8 +584,11 @@ const AddUserView = ({ onSave, initialData }: { onSave: (u: Partial<User>) => vo
             />
           </div>
         </div>
-        <button className="w-full bg-emerald-600 text-white py-4 rounded-xl font-bold shadow-lg shadow-emerald-100 active:scale-[0.98] transition-all">
-          {initialData ? 'Update Member' : 'Register Member'}
+        <button 
+          disabled={saving}
+          className="w-full bg-emerald-600 text-white py-4 rounded-xl font-bold shadow-lg shadow-emerald-100 active:scale-[0.98] transition-all disabled:opacity-50 disabled:cursor-not-allowed"
+        >
+          {saving ? 'Saving...' : (initialData ? 'Update Member' : 'Register Member')}
         </button>
       </form>
     </div>
@@ -1023,48 +1034,117 @@ export default function App() {
             key="admin"
             initial={{ opacity: 0 }}
             animate={{ opacity: 1 }}
-            className="max-w-md mx-auto"
+            className="min-h-screen"
           >
-            {activeTab === 'dashboard' && <AdminDashboard stats={stats} />}
-            {activeTab === 'users' && <UserListView users={users} onEdit={handleEditUser} onDelete={handleDeleteUser} />}
-            {activeTab === 'add' && <AddUserView onSave={handleAddUser} initialData={editingUser} />}
-            {activeTab === 'search' && <UserSearchView />}
-            {activeTab === 'settings' && <SettingsView onUpdate={handleUpdateAdmin} />}
+            {/* Desktop: sidebar + content */}
+            <div className="hidden lg:flex min-h-screen">
+              {/* Sidebar */}
+              <aside className="w-64 bg-white border-r border-zinc-100 flex flex-col fixed h-screen">
+                {/* Logo section */}
+                <div className="p-6 border-b border-zinc-100">
+                  <div className="flex items-center gap-3">
+                    <div className="w-10 h-10 bg-zinc-900 rounded-xl flex items-center justify-center">
+                      <Dumbbell className="text-white w-5 h-5" />
+                    </div>
+                    <span className="text-xl font-black text-zinc-900 tracking-tight">IronTrack</span>
+                  </div>
+                </div>
 
-            {/* Bottom Navigation */}
-            <nav className="fixed bottom-0 left-0 right-0 bg-white border-t border-zinc-100 px-6 py-3 flex justify-between items-center z-50">
-              <NavButton 
-                active={activeTab === 'dashboard'} 
-                onClick={() => { setActiveTab('dashboard'); setEditingUser(null); }} 
-                icon={<BarChart3 />} 
-                label="Stats" 
-              />
-              <NavButton 
-                active={activeTab === 'users'} 
-                onClick={() => { setActiveTab('users'); setEditingUser(null); }} 
-                icon={<Users />} 
-                label="Members" 
-              />
-              <NavButton 
-                active={activeTab === 'add'} 
-                onClick={() => setActiveTab('add')} 
-                icon={<UserPlus />} 
-                label="Add" 
-              />
-              <NavButton 
-                active={activeTab === 'settings'} 
-                onClick={() => { setActiveTab('settings'); setEditingUser(null); }} 
-                icon={<Settings />} 
-                label="Settings" 
-              />
-              <button 
-                onClick={handleLogout}
-                className="flex flex-col items-center gap-1 text-zinc-400"
-              >
-                <LogOut className="w-6 h-6" />
-                <span className="text-[10px] font-bold uppercase">Exit</span>
-              </button>
-            </nav>
+                {/* Nav items */}
+                <nav className="flex-1 p-4 space-y-1">
+                  <SidebarNavItem
+                    active={activeTab === 'dashboard'}
+                    onClick={() => { setActiveTab('dashboard'); setEditingUser(null); }}
+                    icon={<BarChart3 />}
+                    label="Stats"
+                  />
+                  <SidebarNavItem
+                    active={activeTab === 'users'}
+                    onClick={() => { setActiveTab('users'); setEditingUser(null); }}
+                    icon={<Users />}
+                    label="Members"
+                  />
+                  <SidebarNavItem
+                    active={activeTab === 'add'}
+                    onClick={() => setActiveTab('add')}
+                    icon={<UserPlus />}
+                    label="Add"
+                  />
+                  <SidebarNavItem
+                    active={activeTab === 'settings'}
+                    onClick={() => { setActiveTab('settings'); setEditingUser(null); }}
+                    icon={<Settings />}
+                    label="Settings"
+                  />
+                </nav>
+
+                {/* Exit button at bottom */}
+                <div className="p-4 border-t border-zinc-100">
+                  <button
+                    onClick={handleLogout}
+                    className="flex items-center gap-3 w-full px-4 py-3 rounded-xl text-zinc-400 hover:text-zinc-600 hover:bg-zinc-50 transition-all"
+                  >
+                    <LogOut className="w-5 h-5" />
+                    <span className="text-sm font-bold">Exit</span>
+                  </button>
+                </div>
+              </aside>
+
+              {/* Main content */}
+              <main className="flex-1 overflow-auto ml-64">
+                <div className="max-w-6xl mx-auto p-6">
+                  {activeTab === 'dashboard' && <AdminDashboard stats={stats} />}
+                  {activeTab === 'users' && <UserListView users={users} onEdit={handleEditUser} onDelete={handleDeleteUser} />}
+                  {activeTab === 'add' && <AddUserView onSave={handleAddUser} initialData={editingUser} />}
+                  {activeTab === 'search' && <UserSearchView />}
+                  {activeTab === 'settings' && <SettingsView onUpdate={handleUpdateAdmin} />}
+                </div>
+              </main>
+            </div>
+
+            {/* Mobile: existing layout */}
+            <div className="lg:hidden max-w-md mx-auto pb-20">
+              {activeTab === 'dashboard' && <AdminDashboard stats={stats} />}
+              {activeTab === 'users' && <UserListView users={users} onEdit={handleEditUser} onDelete={handleDeleteUser} />}
+              {activeTab === 'add' && <AddUserView onSave={handleAddUser} initialData={editingUser} />}
+              {activeTab === 'search' && <UserSearchView />}
+              {activeTab === 'settings' && <SettingsView onUpdate={handleUpdateAdmin} />}
+
+              {/* Bottom Navigation */}
+              <nav className="fixed bottom-0 left-0 right-0 bg-white border-t border-zinc-100 px-6 py-3 flex justify-between items-center z-50">
+                <NavButton 
+                  active={activeTab === 'dashboard'} 
+                  onClick={() => { setActiveTab('dashboard'); setEditingUser(null); }} 
+                  icon={<BarChart3 />} 
+                  label="Stats" 
+                />
+                <NavButton 
+                  active={activeTab === 'users'} 
+                  onClick={() => { setActiveTab('users'); setEditingUser(null); }} 
+                  icon={<Users />} 
+                  label="Members" 
+                />
+                <NavButton 
+                  active={activeTab === 'add'} 
+                  onClick={() => setActiveTab('add')} 
+                  icon={<UserPlus />} 
+                  label="Add" 
+                />
+                <NavButton 
+                  active={activeTab === 'settings'} 
+                  onClick={() => { setActiveTab('settings'); setEditingUser(null); }} 
+                  icon={<Settings />} 
+                  label="Settings" 
+                />
+                <button 
+                  onClick={handleLogout}
+                  className="flex flex-col items-center gap-1 text-zinc-400"
+                >
+                  <LogOut className="w-6 h-6" />
+                  <span className="text-[10px] font-bold uppercase">Exit</span>
+                </button>
+              </nav>
+            </div>
           </motion.div>
         )}
       </AnimatePresence>
@@ -1088,6 +1168,23 @@ function NavButton({ active, onClick, icon, label }: { active: boolean, onClick:
         {cloneElement(icon, { className: "w-6 h-6" } as any)}
       </div>
       <span className="text-[10px] font-bold uppercase tracking-wider">{label}</span>
+    </button>
+  );
+}
+
+function SidebarNavItem({ active, onClick, icon, label }: { active: boolean, onClick: () => void, icon: ReactElement, label: string }) {
+  return (
+    <button
+      onClick={onClick}
+      className={cn(
+        "flex items-center gap-3 w-full px-4 py-3 rounded-xl transition-all",
+        active 
+          ? "bg-emerald-50 text-emerald-600" 
+          : "text-zinc-400 hover:text-zinc-600 hover:bg-zinc-50"
+      )}
+    >
+      {cloneElement(icon, { className: "w-5 h-5" } as any)}
+      <span className="text-sm font-bold">{label}</span>
     </button>
   );
 }

@@ -140,7 +140,18 @@ class SyncService {
   }
 
   private async executeCreate(operation: any): Promise<void> {
-    // For create operations, we need to call the API to create the record
+    // Check if user already exists to prevent duplicates
+    try {
+      const existingUsers = await api.getUsers();
+      const exists = existingUsers.some(u => u.id === operation.data.id || 
+        (u.name === operation.data.name && u.phone === operation.data.phone));
+      if (exists) {
+        console.log('User already exists, skipping create:', operation.data.name);
+        return;
+      }
+    } catch (e) {
+      // If check fails, proceed with create anyway
+    }
     await api.addUser(operation.data);
   }
 
