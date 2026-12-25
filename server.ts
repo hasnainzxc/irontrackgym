@@ -83,29 +83,29 @@ const getMonthFileName = (dateStr?: string) => {
 const getAdminConfig = () => {
   if (!fs.existsSync(ADMIN_FILE)) {
     const defaultConfig = {
-      username: process.env.ADMIN_USERNAME || "admin",
-      password: process.env.ADMIN_PASSWORD || "password123",
-      resetCode: process.env.RESET_CODE || "GYM1234"
+      username: process.env.ADMIN_USERNAME || "",
+      password: process.env.ADMIN_PASSWORD || "",
+      resetCode: process.env.RESET_CODE || ""
     };
     fs.writeFileSync(ADMIN_FILE, stringifyMD(defaultConfig));
     return defaultConfig;
   }
   const content = fs.readFileSync(ADMIN_FILE, 'utf-8');
   const configs = parseMD(content);
-  return (configs && configs.length > 0) ? configs[0] : { username: "admin", password: "password123", resetCode: "GYM1234" };
+  return (configs && configs.length > 0) ? configs[0] : { username: "", password: "", resetCode: "" };
 };
 
 const getAllAdminConfigs = () => {
   if (!fs.existsSync(ADMIN_FILE)) {
     return [{
-      username: process.env.ADMIN_USERNAME || "admin",
-      password: process.env.ADMIN_PASSWORD || "password123",
-      resetCode: process.env.RESET_CODE || "GYM1234"
+      username: process.env.ADMIN_USERNAME || "",
+      password: process.env.ADMIN_PASSWORD || "",
+      resetCode: process.env.RESET_CODE || ""
     }];
   }
   const content = fs.readFileSync(ADMIN_FILE, 'utf-8');
   const configs = parseMD(content);
-  return configs.length > 0 ? configs : [{ username: "admin", password: "password123", resetCode: "GYM1234" }];
+  return configs.length > 0 ? configs : [{ username: "", password: "", resetCode: "" }];
 };
 
 const saveAdminConfig = (config: any) => {
@@ -209,6 +209,9 @@ const deleteUserFile = (id: string) => {
 // API Routes
 app.post("/api/login", (req, res) => {
   const { username, password } = req.body;
+  if (!username || !password) {
+    return res.status(400).json({ error: "Username and password are required" });
+  }
   const configs = getAllAdminConfigs();
 
   const match = configs.find(c =>
@@ -227,6 +230,10 @@ app.post("/api/admin/reset", (req, res) => {
   const { resetCode, newPassword } = req.body;
   const config = getAdminConfig();
   const actualResetCode = config.resetCode.trim();
+
+  if (!actualResetCode) {
+    return res.status(403).json({ error: "Password reset is not configured" });
+  }
 
   if (resetCode === actualResetCode) {
     config.password = newPassword;

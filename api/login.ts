@@ -7,10 +7,7 @@ export default function handler(req, res) {
 
   const { username, password } = req.body;
 
-  const admins = [
-    { username: "imran", password: "passimran123" },
-    { username: "Qazafi", password: "password123" },
-  ];
+  const admins: { username: string; password: string }[] = [];
 
   // Also check env vars for additional admins
   if (process.env.ADMIN_USERNAME && process.env.ADMIN_PASSWORD) {
